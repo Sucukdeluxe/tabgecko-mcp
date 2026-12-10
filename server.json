@@ -3,7 +3,7 @@
   "name": "com.tabgecko/tabgecko",
   "title": "TabGecko",
   "description": "Control TabGecko browser profiles, tabs, Chrome DevTools, proxies, and RPA via 364 MCP tools.",
-  "version": "0.7.12",
+  "version": "0.7.13-mcp.1",
   "websiteUrl": "https://tabgecko.com",
   "icons": [
     {
@@ -17,6 +17,10 @@
     "id": "1490633008"
   },
   "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://tabgecko.com/remote-mcp/v1/mcp"
+    },
     {
       "type": "streamable-http",
       "url": "https://tabgecko.com/remote-mcp/v1/pairs/{pair_id}/mcp",
