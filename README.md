@@ -208,10 +208,17 @@ If `ADBR_API_URL` / `ADBR_MCP_URL` is omitted, `tabgecko.mjs` automatically disc
 
 `2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (Streamable HTTP JSON + SSE).
 
+## Glama Directory
+
+[![TabGecko Remote MCP MCP connector – tool definition quality and endpoint health on Glama](https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp/badges/score.svg)](https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp)
+
+TabGecko Remote MCP is listed as a verified first-party connector on the [Glama MCP Directory](https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp), where you can view connector details, tool definition quality, and endpoint health.
+
 ## Links
 
 - Website: https://tabgecko.com
 - Documentation: https://tabgecko.com/documentation/
+- Glama Connector: https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp
 - Releases (Windows & macOS): https://github.com/Sucukdeluxe/tabgecko-releases
 - SDKs & OpenAPI (TypeScript, Python, C#): https://github.com/Sucukdeluxe/tabgecko-sdk
 - Pricing: Free tier (€0/mo, 10 profiles) · Premium (€9.99/mo, 25,000 profiles) · 1 month Premium free with code `TABGECKO10`
