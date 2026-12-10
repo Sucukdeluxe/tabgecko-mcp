@@ -1,0 +1,48 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.tabgecko/tabgecko",
+  "title": "TabGecko",
+  "description": "Control TabGecko browser profiles, tabs, Chrome DevTools, proxies, and RPA via 364 MCP tools.",
+  "version": "0.7.12",
+  "websiteUrl": "https://tabgecko.com",
+  "icons": [
+    {
+      "src": "https://tabgecko.com/favicon.png",
+      "mimeType": "image/png"
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/Sucukdeluxe/tabgecko-mcp",
+    "source": "github",
+    "id": "1490633008"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://tabgecko.com/remote-mcp/v1/pairs/{pair_id}/mcp",
+      "variables": {
+        "pair_id": {
+          "description": "Remote MCP pairing UUID created in TabGecko under Settings -> API & MCP -> Remote MCP.",
+          "isRequired": true,
+          "placeholder": "00000000-0000-0000-0000-000000000000"
+        }
+      },
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer Remote MCP access key (starts with tgrm_) paired with the Remote MCP URL.",
+          "value": "Bearer {api_token}",
+          "isRequired": true,
+          "isSecret": true,
+          "variables": {
+            "api_token": {
+              "description": "TabGecko Remote MCP access key (tgrm_...).",
+              "isRequired": true,
+              "isSecret": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

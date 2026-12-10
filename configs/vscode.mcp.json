@@ -1,0 +1,19 @@
+{
+  "inputs": [
+    {
+      "id": "tabgecko-token",
+      "type": "promptString",
+      "description": "TabGecko MCP Token",
+      "password": true
+    }
+  ],
+  "servers": {
+    "tabgecko": {
+      "type": "http",
+      "url": "http://127.0.0.1:47300/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:tabgecko-token}"
+      }
+    }
+  }
+}

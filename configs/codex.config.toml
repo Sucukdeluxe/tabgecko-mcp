@@ -1,0 +1,3 @@
+[mcp_servers.tabgecko]
+url = "http://127.0.0.1:47300/mcp"
+bearer_token_env_var = "ADBR_API_TOKEN"
