@@ -1,6 +1,6 @@
 {
   "name": "tabgecko-mcp",
-  "version": "0.7.12",
+  "version": "0.7.14",
   "description": "MCP stdio bridge and Local API CLI for TabGecko Anti-Detect Browser (364 MCP tools, Chromium & Firefox automation, Chrome DevTools, RPA)",
   "type": "module",
   "main": "./tabgecko.mjs",
@@ -39,5 +39,8 @@
   "bugs": {
     "url": "https://github.com/Sucukdeluxe/tabgecko-mcp/issues"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  }
 }

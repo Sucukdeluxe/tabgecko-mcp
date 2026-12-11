@@ -4,10 +4,20 @@ Official Model Context Protocol (MCP) stdio bridge (`tabgecko.mjs`), agent skill
 
 TabGecko is a dual-engine (Chromium and Firefox) anti-detect browser for Windows and macOS with a built-in authenticated Streamable HTTP MCP server exposing **364 MCP tools**:
 
-- **273 REST API tools** — profiles, fingerprints, groups, tags, proxies, cookies, bookmarks, extensions, encrypted vaults, team sharing, audit logs, and RPA workflows
-- **25 Browser tab tools (`page_*`)** — cross-engine (Chromium and Firefox) tab management, navigation, clicking, typing, key presses, hover, drag-and-drop, iframe clicks, select, scroll, wait, screenshots, text/HTML extraction, dialog handling, and uploads
-- **63 Chrome DevTools tools (`devtools_*`)** — DOM snapshots, CSS computed styles, Lighthouse audits, console/network inspection, performance traces & Core Web Vitals insights, heap snapshot memory leak diffing, logpoints, and isolated contexts
-- **3 Discovery & guide tools** — `list_mcp_tools`, `describe_mcp_tool`, and `get_mcp_guide` (English & German)
+- **273 REST API tools** - profiles, fingerprints, groups, tags, proxies, cookies, bookmarks, extensions, encrypted vaults, team sharing, audit logs, and RPA workflows
+- **25 Browser tab tools (`page_*`)** - cross-engine (Chromium and Firefox) tab management, navigation, clicking, typing, key presses, hover, drag-and-drop, iframe clicks, select, scroll, wait, screenshots, text/HTML extraction, dialog handling, and uploads
+- **63 Chrome DevTools tools (`devtools_*`)** - DOM snapshots, CSS computed styles, Lighthouse audits, console/network inspection, performance traces & Core Web Vitals insights, heap snapshot memory leak diffing, logpoints, and isolated contexts
+- **3 Discovery & guide tools** - `list_mcp_tools`, `describe_mcp_tool`, and `get_mcp_guide` (English & German)
+
+## Quick Install (`npx`)
+
+Once published to npm, stdio MCP clients can invoke the bridge directly without cloning this repository:
+
+```bash
+npx -y tabgecko-mcp mcp
+```
+
+Or run directly from a local clone (`node tabgecko.mjs mcp`, zero npm dependencies).
 
 ## Prerequisites
 
@@ -210,7 +220,7 @@ If `ADBR_API_URL` / `ADBR_MCP_URL` is omitted, `tabgecko.mjs` automatically disc
 
 ## Glama Directory
 
-[![TabGecko Remote MCP MCP connector – tool definition quality and endpoint health on Glama](https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp/badges/score.svg)](https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp)
+[![TabGecko Remote MCP MCP connector - tool definition quality and endpoint health on Glama](https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp/badges/score.svg)](https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp)
 
 TabGecko Remote MCP is listed as a verified first-party connector on the [Glama MCP Directory](https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp), where you can view connector details, tool definition quality, and endpoint health.
 
@@ -221,4 +231,4 @@ TabGecko Remote MCP is listed as a verified first-party connector on the [Glama 
 - Glama Connector: https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp
 - Releases (Windows & macOS): https://github.com/Sucukdeluxe/tabgecko-releases
 - SDKs & OpenAPI (TypeScript, Python, C#): https://github.com/Sucukdeluxe/tabgecko-sdk
-- Pricing: Free tier (€0/mo, 10 profiles) · Premium (€9.99/mo, 25,000 profiles) · 1 month Premium free with code `TABGECKO10`
+- Pricing: Free tier (0€/mo, 10 profiles) · Premium (9.99€/mo, 25,000 profiles) · 1 month Premium free with code `TABGECKO10`
