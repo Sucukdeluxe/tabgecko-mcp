@@ -224,6 +224,8 @@ If `ADBR_API_URL` / `ADBR_MCP_URL` is omitted, `tabgecko.mjs` automatically disc
 
 TabGecko Remote MCP is listed as a verified first-party connector on the [Glama MCP Directory](https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp), where you can view connector details, tool definition quality, and endpoint health.
 
+[![TabGecko MCP server on Glama](https://glama.ai/mcp/servers/Sucukdeluxe/tabgecko-mcp/badges/score.svg)](https://glama.ai/mcp/servers/Sucukdeluxe/tabgecko-mcp)
+
 ## Links
 
 - Website: https://tabgecko.com
