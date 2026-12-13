@@ -2,7 +2,7 @@
 
 Official Model Context Protocol (MCP) stdio bridge (`tabgecko.mjs`), agent skill (`SKILL.md`), client setup configurations, and MCP Registry metadata (`server.json`) for **[TabGecko](https://tabgecko.com)**.
 
-TabGecko is a dual-engine (Chromium and Firefox) anti-detect browser for Windows and macOS with a built-in authenticated Streamable HTTP MCP server exposing **364 MCP tools**:
+TabGecko is a dual-engine (Chromium and Firefox) anti-detect browser for Windows and macOS with a built-in authenticated Streamable HTTP MCP server exposing **391 MCP tools**:
 
 - **273 REST API tools** - profiles, fingerprints, groups, tags, proxies, cookies, bookmarks, extensions, encrypted vaults, team sharing, audit logs, and RPA workflows
 - **25 Browser tab tools (`page_*`)** - cross-engine (Chromium and Firefox) tab management, navigation, clicking, typing, key presses, hover, drag-and-drop, iframe clicks, select, scroll, wait, screenshots, text/HTML extraction, dialog handling, and uploads
@@ -34,7 +34,7 @@ Clients that enforce a tool limit (such as 128 tools) can append a `toolset` que
 
 | Endpoint | Included tools |
 | --- | --- |
-| `http://127.0.0.1:47300/mcp` | Full permitted catalogue (up to 364 tools) |
+| `http://127.0.0.1:47300/mcp` | Full permitted catalogue (up to 391 tools) |
 | `http://127.0.0.1:47300/mcp?toolset=browser` | Browser `page_*`, Chrome DevTools `devtools_*`, discovery, and essential profile controls |
 | `http://127.0.0.1:47300/mcp?toolset=compact` | Browser `page_*`, Chrome DevTools `devtools_*`, and discovery tools |
 

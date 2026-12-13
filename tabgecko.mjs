@@ -1,11 +1,23 @@
-#!/usr/bin/env node
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 const args = process.argv.slice(2);
-const token = process.env.ADBR_API_TOKEN || process.env.ADBR_MCP_TOKEN || '';
+function readEnv(suffix, env = process.env) {
+  const primary = env['TABGECKO_' + suffix];
+  if (primary !== undefined && primary !== '') return primary;
+  const legacy = env['ADBR_' + suffix];
+  return legacy !== undefined && legacy !== '' ? legacy : undefined;
+}
+function readEnvDefined(suffix, env = process.env) {
+  if (env['TABGECKO_' + suffix] !== undefined) return env['TABGECKO_' + suffix];
+  return env['ADBR_' + suffix];
+}
+function resolveToken(env = process.env) {
+  return env.TABGECKO_API_TOKEN || env.TABGECKO_MCP_TOKEN || env.ADBR_API_TOKEN || env.ADBR_MCP_TOKEN || '';
+}
+const token = resolveToken(process.env);
 async function jsonFile(path, label, optional = false) {
   let text;
   try {
@@ -33,7 +45,7 @@ function applicationDirectory(base) {
   if (existsSync(current)) {
     if (existsSync(legacy) && realpathSync(current) !== realpathSync(legacy))
       throw new Error(
-        'Separate TabGecko and ADBrowser data folders exist. Set ADBR_BOOTSTRAP_DIR explicitly.',
+        'Separate TabGecko and ADBrowser data folders exist. Set TABGECKO_BOOTSTRAP_DIR or ADBR_BOOTSTRAP_DIR explicitly.',
       );
     return current;
   }
@@ -48,8 +60,9 @@ function defaultBootstrapDir(env = process.env) {
   return applicationDirectory(base);
 }
 async function restBaseUrl() {
-  if (process.env.ADBR_API_URL) return process.env.ADBR_API_URL;
-  const directory = process.env.ADBR_BOOTSTRAP_DIR || defaultBootstrapDir(process.env);
+  const envUrl = readEnv('API_URL');
+  if (envUrl) return envUrl;
+  const directory = readEnv('BOOTSTRAP_DIR') || defaultBootstrapDir(process.env);
   const config = await jsonFile(join(directory, 'bootstrap.json'), 'Bootstrap configuration', true);
   if (
     config !== null &&
@@ -62,7 +75,7 @@ async function restBaseUrl() {
   );
   const url = runtime?.native?.url || runtime?.mcp?.url?.replace(/\/mcp$/, '');
   if (typeof url !== 'string' || !url)
-    throw new Error('No local API URL found. Start the application or set ADBR_API_URL.');
+    throw new Error('No local API URL found. Start the application or set TABGECKO_API_URL.');
   return url;
 }
 function hasControlCharacters(value) {
@@ -102,12 +115,15 @@ async function restRequest(method, route, body) {
     !['/', '/mcp'].includes(base.pathname)
   )
     throw new Error('Only a loopback HTTP API base URL without credentials, query or fragment is supported.');
-  const timeout =
-    process.env.ADBR_API_TIMEOUT_MS === undefined ? 30000 : Number(process.env.ADBR_API_TIMEOUT_MS);
+  const rawTimeout = readEnvDefined('API_TIMEOUT_MS');
+  const timeout = rawTimeout === undefined ? 30000 : Number(rawTimeout);
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300000)
-    throw new Error('ADBR_API_TIMEOUT_MS must be an integer from 1 to 300000.');
-  if (!token.trim()) throw new Error('ADBR_API_TOKEN is required.');
-  if (hasControlCharacters(token)) throw new Error('ADBR_API_TOKEN contains invalid characters.');
+    throw new Error('TABGECKO_API_TIMEOUT_MS / ADBR_API_TIMEOUT_MS must be an integer from 1 to 300000.');
+  if (!token.trim()) throw new Error('TABGECKO_API_TOKEN (or ADBR_API_TOKEN) is required.');
+  if (hasControlCharacters(token))
+    throw new Error('TABGECKO_API_TOKEN / ADBR_API_TOKEN contains invalid characters.');
+  const hasJsonMethod = ['POST', 'PUT', 'PATCH'].includes(method);
+  const requestBody = body === undefined ? (hasJsonMethod ? '{}' : undefined) : JSON.stringify(body);
   let response;
   let text;
   try {
@@ -117,9 +133,9 @@ async function restRequest(method, route, body) {
       headers: {
         Authorization: 'Bearer ' + token,
         Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(requestBody === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: requestBody,
       signal: AbortSignal.timeout(timeout),
     });
     if (response.status >= 300 && response.status < 400) {
@@ -241,16 +257,16 @@ function encodeMcpHeader(value) {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 150000;
 function mcpRequestTimeout(env) {
-  const value = env.ADBR_MCP_TIMEOUT_MS;
+  const value = readEnvDefined('MCP_TIMEOUT_MS', env);
   if (value === undefined) return DEFAULT_REQUEST_TIMEOUT_MS;
   if (!/^\d+$/.test(value) || Number(value) < 1000 || Number(value) > 600000)
-    throw new Error('ADBR_MCP_TIMEOUT_MS must be an integer from 1000 to 600000.');
+    throw new Error('TABGECKO_MCP_TIMEOUT_MS / ADBR_MCP_TIMEOUT_MS must be an integer from 1000 to 600000.');
   return Number(value);
 }
 function resolveMcpUrl(env) {
-  let address = env.ADBR_MCP_URL || env.ADBR_API_URL;
+  let address = readEnv('MCP_URL', env) || readEnv('API_URL', env);
   if (!address) {
-    let bootstrapDir = env.ADBR_BOOTSTRAP_DIR;
+    let bootstrapDir = readEnv('BOOTSTRAP_DIR', env);
     if (!bootstrapDir) {
       try {
         bootstrapDir = defaultBootstrapDir(env);
@@ -289,7 +305,8 @@ async function responseMessages(response, onMessage, options = {}) {
   if (!response.body) throw new Error('Leere HTTP-Antwort');
   const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
-  const sse = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/event-stream';
+  const sse =
+    response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/event-stream';
   let buffer = '';
   let data = [];
   let eventBytes = 0;
@@ -356,7 +373,7 @@ async function responseMessages(response, onMessage, options = {}) {
   }
 }
 async function runStdioBridge(input, output, env, options = {}) {
-  const token = env.ADBR_API_TOKEN || env.ADBR_MCP_TOKEN || '';
+  const token = resolveToken(env);
   const requestTimeoutMs = options.requestTimeoutMs ?? mcpRequestTimeout(env);
   const abort = new AbortController();
   const pending = new Set();
@@ -571,7 +588,7 @@ async function runStdioBridge(input, output, env, options = {}) {
       return;
     }
     if (!token) {
-      await error('ADBR_API_TOKEN fehlt');
+      await error('TABGECKO_API_TOKEN (oder ADBR_API_TOKEN) fehlt');
       requests.delete(request.id);
       return;
     }
@@ -785,11 +802,137 @@ async function runStdioBridge(input, output, env, options = {}) {
   }
 }
 
+function parseProxyOption(raw) {
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) {
+    return { mode: 'ref', proxy_id: raw };
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('Usage: --proxy PROTOCOL://[USER:PASS@]HOST:PORT or PROXY_UUID');
+  }
+  const protocol = parsed.protocol.replace(/:$/, '').toLowerCase();
+  if (!['http', 'https', 'socks4', 'socks4a', 'socks5', 'socks5h', 'ssh'].includes(protocol)) {
+    throw new Error('Unsupported proxy protocol: ' + protocol);
+  }
+  const port = Number(parsed.port);
+  if (!parsed.hostname || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Proxy URL requires a valid host and port.');
+  }
+  const proxy = {
+    mode: 'inline',
+    protocol,
+    host: parsed.hostname.replace(/^\[|\]$/g, ''),
+    port,
+  };
+  if (parsed.username) proxy.username = decodeURIComponent(parsed.username);
+  if (parsed.password) proxy.password = decodeURIComponent(parsed.password);
+  return proxy;
+}
+
+function parseOnceArgs(options) {
+  const body = {};
+  const profile = {};
+  const urls = [];
+  for (let i = 0; i < options.length; i++) {
+    const arg = options[i];
+    if (arg === '--headless') body.headless = true;
+    else if (arg === '--no-auto-close') body.auto_close = false;
+    else if (arg === '--skip-proxy-check') body.skip_proxy_check = true;
+    else if (arg === '--stop-on-disconnect') body.stop_on_disconnect = true;
+    else if (arg === '--duration') {
+      const next = options[++i];
+      if (!next || !/^\d+$/.test(next)) throw new Error('Usage: --duration SECONDS');
+      body.duration_seconds = Number(next);
+    } else if (arg === '--engine') {
+      const next = options[++i];
+      if (!['chromium', 'firefox'].includes(next)) throw new Error('Usage: --engine chromium|firefox');
+      profile.engine = next;
+    } else if (arg === '--os') {
+      const next = options[++i];
+      if (!['windows', 'macos', 'linux', 'android', 'ios'].includes(next))
+        throw new Error('Usage: --os windows|macos|linux|android|ios');
+      profile.os = next;
+    } else if (arg === '--url') {
+      const next = options[++i];
+      if (!next || next.startsWith('--')) throw new Error('Usage: --url URL');
+      urls.push(next);
+    } else if (arg === '--proxy') {
+      const next = options[++i];
+      if (!next || next.startsWith('--')) throw new Error('Usage: --proxy PROXY_URL');
+      profile.proxy = parseProxyOption(next);
+    } else {
+      throw new Error(
+        'Usage: once [--headless] [--engine chromium|firefox] [--os OS] [--duration SEC] [--no-auto-close] [--url URL]... [--proxy URL] [--skip-proxy-check] [--stop-on-disconnect]',
+      );
+    }
+  }
+  if (Object.keys(profile).length > 0) body.profile = profile;
+  if (urls.length > 0) body.urls = urls;
+  return body;
+}
+
+function parseCookieRobotArgs(options) {
+  const profileId = options[0];
+  if (!profileId || profileId.startsWith('--'))
+    throw new Error(
+      'Usage: cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle]',
+    );
+  const body = { profile_id: profileId };
+  const urls = [];
+  for (let i = 1; i < options.length; i++) {
+    const arg = options[i];
+    if (arg === '--headless') body.headless = true;
+    else if (arg === '--no-scroll') body.scroll = false;
+    else if (arg === '--keep-open') body.close_after = false;
+    else if (arg === '--shuffle') body.shuffle = true;
+    else if (arg === '--dwell-ms') {
+      const next = options[++i];
+      if (!next || !/^\d+$/.test(next)) throw new Error('Usage: --dwell-ms MILLISECONDS');
+      body.dwell_ms = Number(next);
+    } else if (arg.startsWith('--')) {
+      throw new Error(
+        'Usage: cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle]',
+      );
+    } else {
+      urls.push(arg);
+    }
+  }
+  if (urls.length === 0) throw new Error('cookie-robot requires at least one URL.');
+  body.urls = urls;
+  return body;
+}
+
 async function main() {
   const [command, value, payload] = args;
   if (!command || ['help', '--help', '-h'].includes(command)) {
     console.log(
-      'TabGecko Local API CLI · Node.js 22+\nSet ADBR_API_TOKEN and optionally ADBR_API_URL or ADBR_MCP_URL (Remote MCP). Start the desktop app first for local access.\n\nstatus\nprofiles [--limit 1..100] [--cursor CURSOR]\nstart PROFILE_ID\nstop PROFILE_ID\nrequest METHOD /api/v1/PATH [JSON_FILE]\nmcp\n\nThe mcp command runs a stdio bridge. It does not launch the desktop app.',
+      [
+        'TabGecko Local API CLI - Node.js 22+',
+        'Set TABGECKO_API_TOKEN (or legacy ADBR_API_TOKEN) and optionally TABGECKO_API_URL or TABGECKO_MCP_URL (Remote MCP). Start the desktop app first for local access.',
+        '',
+        'status',
+        'profiles [--limit 1..100] [--cursor CURSOR]',
+        'start PROFILE_ID [--headless]',
+        'stop PROFILE_ID [--force]',
+        'restart PROFILE_ID [--headless] [--force]',
+        'stop-all [--force]',
+        'once [--headless] [--engine chromium|firefox] [--os OS] [--duration SEC] [--no-auto-close] [--url URL]... [--proxy URL] [--skip-proxy-check] [--stop-on-disconnect]',
+        'cdp PROFILE_ID',
+        'pages PROFILE_ID',
+        'cookies export|import|clear PROFILE_ID [JSON_FILE]',
+        'proxies [list | check PROXY_ID]',
+        'windows arrange [--mode layout|grid|cascade] [--layout-id ID] [--display-id N] [--area X,Y,W,H] [--columns N] [--gap N] [--ids ID1,ID2]',
+        'windows show|hide|focus|normal [PROFILE_ID]',
+        'disk',
+        'account',
+        'cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle]',
+        'request METHOD /api/v1/PATH [JSON_FILE]',
+        'mcp',
+        '',
+        'The mcp command runs a stdio bridge. It does not launch the desktop app.',
+      ].join('\n'),
     );
     return;
   }
@@ -802,10 +945,179 @@ async function main() {
   if (command === 'status') {
     if (args.length !== 1) throw new Error('Usage: status');
     result = await restRequest('GET', '/status');
-  } else if (command === 'profiles') result = await restRequest('GET', profilesPath(args.slice(1)));
-  else if (['start', 'stop'].includes(command)) {
-    if (!value || args.length !== 2) throw new Error('Usage: ' + command + ' PROFILE_ID');
-    result = await restRequest('POST', '/api/v1/profiles/' + encodeURIComponent(value) + '/' + command, {});
+  } else if (command === 'profiles') {
+    result = await restRequest('GET', profilesPath(args.slice(1)));
+  } else if (command === 'start') {
+    if (!value || value.startsWith('--') || args.length > 3)
+      throw new Error('Usage: start PROFILE_ID [--headless]');
+    const body = {};
+    if (args.length === 3) {
+      if (args[2] !== '--headless') throw new Error('Usage: start PROFILE_ID [--headless]');
+      body.headless = true;
+    }
+    result = await restRequest('POST', '/api/v1/profiles/' + encodeURIComponent(value) + '/start', body);
+  } else if (command === 'stop') {
+    if (!value || value.startsWith('--') || args.length > 3)
+      throw new Error('Usage: stop PROFILE_ID [--force]');
+    let force = false;
+    if (args.length === 3) {
+      if (args[2] !== '--force') throw new Error('Usage: stop PROFILE_ID [--force]');
+      force = true;
+    }
+    const route = '/api/v1/profiles/' + encodeURIComponent(value) + (force ? '/kill' : '/stop');
+    result = await restRequest('POST', route, {});
+  } else if (command === 'restart') {
+    if (!value || value.startsWith('--')) throw new Error('Usage: restart PROFILE_ID [--headless] [--force]');
+    const body = {};
+    for (const flag of args.slice(2)) {
+      if (flag === '--headless') body.headless = true;
+      else if (flag === '--force') body.force = true;
+      else throw new Error('Usage: restart PROFILE_ID [--headless] [--force]');
+    }
+    result = await restRequest('POST', '/api/v1/profiles/' + encodeURIComponent(value) + '/restart', body);
+  } else if (command === 'stop-all') {
+    const body = {};
+    for (const flag of args.slice(1)) {
+      if (flag === '--force') body.force = true;
+      else throw new Error('Usage: stop-all [--force]');
+    }
+    result = await restRequest('POST', '/api/v1/runtime/stop-all', body);
+  } else if (command === 'once') {
+    result = await restRequest('POST', '/api/v1/runtime/once', parseOnceArgs(args.slice(1)));
+  } else if (command === 'cdp') {
+    if (!value || value.startsWith('--') || args.length !== 2) throw new Error('Usage: cdp PROFILE_ID');
+    const info = await restRequest('GET', '/api/v1/profiles/' + encodeURIComponent(value) + '/runtime');
+    result = {
+      profile_id: value,
+      running: Boolean(info?.running),
+      ws_endpoint: info?.session?.ws_endpoint ?? info?.ws_endpoint ?? null,
+      debug_port: info?.session?.debug_port ?? info?.debug_port ?? null,
+      http: info?.session?.http ?? info?.http ?? null,
+      webdriver: info?.session?.webdriver ?? info?.webdriver ?? null,
+    };
+  } else if (command === 'pages') {
+    if (!value || value.startsWith('--') || args.length !== 2) throw new Error('Usage: pages PROFILE_ID');
+    result = await restRequest('GET', '/api/v1/profiles/' + encodeURIComponent(value) + '/pages');
+  } else if (command === 'cookies') {
+    const sub = value;
+    const profileId = payload;
+    if (!profileId || profileId.startsWith('--'))
+      throw new Error('Usage: cookies export|import|clear PROFILE_ID [JSON_FILE]');
+    const base = '/api/v1/profiles/' + encodeURIComponent(profileId) + '/cookies';
+    if (sub === 'export' && args.length === 3) {
+      result = await restRequest('GET', base);
+    } else if (sub === 'clear' && args.length === 3) {
+      result = await restRequest('DELETE', base);
+    } else if (sub === 'import' && args.length === 4) {
+      const body = await jsonFile(args[3], 'Cookies JSON file');
+      result = await restRequest('PUT', base, body);
+    } else {
+      throw new Error('Usage: cookies export|import|clear PROFILE_ID [JSON_FILE]');
+    }
+  } else if (command === 'proxies') {
+    if (!value || (value === 'list' && args.length === 2)) {
+      result = await restRequest('GET', '/api/v1/proxies');
+    } else if (value === 'check' && payload && !payload.startsWith('--') && args.length === 3) {
+      result = await restRequest('POST', '/api/v1/proxies/' + encodeURIComponent(payload) + '/test', {});
+    } else {
+      throw new Error('Usage: proxies [list | check PROXY_ID]');
+    }
+  } else if (command === 'windows') {
+    if (value === 'arrange') {
+      const usage =
+        'Usage: windows arrange [--mode layout|grid|cascade] [--layout-id ID] [--display-id N] [--area X,Y,W,H] [--columns N] [--gap N] [--ids ID1,ID2]';
+      let mode;
+      let layoutId;
+      let displayId;
+      let area;
+      let columns;
+      let gap;
+      let profileIds;
+      for (let i = 2; i < args.length; i += 2) {
+        const flag = args[i];
+        const flagVal = args[i + 1];
+        if (!flagVal || flagVal.startsWith('--')) throw new Error(usage);
+        if (flag === '--mode' || flag === '--layout') {
+          if (!['layout', 'grid', 'cascade'].includes(flagVal)) throw new Error(usage);
+          mode = flagVal;
+        } else if (flag === '--layout-id') {
+          layoutId = flagVal;
+        } else if (flag === '--display-id') {
+          if (!/^-?\d+$/.test(flagVal)) throw new Error(usage);
+          displayId = Number(flagVal);
+        } else if (flag === '--columns') {
+          if (!/^\d+$/.test(flagVal) || Number(flagVal) < 1 || Number(flagVal) > 20) throw new Error(usage);
+          columns = Number(flagVal);
+        } else if (flag === '--gap') {
+          if (!/^\d+$/.test(flagVal) || Number(flagVal) > 200) throw new Error(usage);
+          gap = Number(flagVal);
+        } else if (flag === '--area') {
+          const parts = flagVal.split(',').map((part) => Number(part.trim()));
+          if (
+            parts.length !== 4 ||
+            parts.some((n) => !Number.isInteger(n)) ||
+            parts[2] < 200 ||
+            parts[3] < 200
+          )
+            throw new Error(usage);
+          area = { x: parts[0], y: parts[1], width: parts[2], height: parts[3] };
+        } else if (flag === '--ids') {
+          profileIds = flagVal.split(',').filter(Boolean);
+        } else {
+          throw new Error(usage);
+        }
+      }
+      if (!mode) mode = area !== undefined || columns !== undefined || gap !== undefined ? 'grid' : 'layout';
+      let body;
+      if (mode === 'layout') {
+        if (area !== undefined || columns !== undefined || gap !== undefined) throw new Error(usage);
+        body = {
+          mode: 'layout',
+          ...(layoutId !== undefined ? { layout_id: layoutId } : {}),
+          ...(displayId !== undefined ? { display_id: displayId } : {}),
+          ...(profileIds !== undefined ? { profile_ids: profileIds } : {}),
+        };
+      } else {
+        if (layoutId !== undefined || displayId !== undefined) throw new Error(usage);
+        if (!area) {
+          const displays = await restRequest('GET', '/api/v1/displays').catch(() => null);
+          const list = Array.isArray(displays?.items) ? displays.items : [];
+          const primary = list.find((d) => d?.primary) ?? list[0];
+          area = primary?.work_area ?? { x: 0, y: 0, width: 1920, height: 1080 };
+        }
+        body = {
+          mode,
+          area,
+          ...(columns !== undefined ? { columns } : {}),
+          ...(gap !== undefined ? { gap } : {}),
+          ...(profileIds !== undefined ? { profile_ids: profileIds } : {}),
+        };
+      }
+      result = await restRequest('POST', '/api/v1/windows/arrange', body);
+    } else if (['show', 'hide', 'focus', 'normal'].includes(value) && args.length <= 3) {
+      const body = { action: value };
+      if (payload) {
+        if (payload.startsWith('--')) throw new Error('Usage: windows show|hide|focus|normal [PROFILE_ID]');
+        body.profile_id = payload;
+      }
+      result = await restRequest('POST', '/api/v1/windows/visibility', body);
+    } else {
+      throw new Error(
+        'Usage: windows arrange [--mode layout|grid|cascade] ... | windows show|hide|focus|normal [PROFILE_ID]',
+      );
+    }
+  } else if (command === 'disk') {
+    if (args.length !== 1) throw new Error('Usage: disk');
+    result = await restRequest('GET', '/api/v1/system/disk');
+  } else if (command === 'account') {
+    if (args.length !== 1) throw new Error('Usage: account');
+    result = await restRequest('GET', '/api/v1/account/status');
+  } else if (command === 'cookie-robot') {
+    result = await restRequest(
+      'POST',
+      '/api/v1/automation/cookie-robot/run',
+      parseCookieRobotArgs(args.slice(1)),
+    );
   } else if (command === 'request') {
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(value)) throw new Error('Invalid HTTP method');
     if (!payload || args.length > 4) throw new Error('Usage: request METHOD /api/v1/PATH [JSON_FILE]');
