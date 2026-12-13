@@ -3,7 +3,7 @@
   "name": "com.tabgecko/tabgecko",
   "title": "TabGecko",
   "description": "Control TabGecko browser profiles, tabs, Chrome DevTools, proxies, and RPA via 391 MCP tools.",
-  "version": "0.7.22",
+  "version": "0.7.23",
   "websiteUrl": "https://tabgecko.com",
   "icons": [
     {
