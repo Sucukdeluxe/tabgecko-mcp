@@ -904,6 +904,56 @@ function parseCookieRobotArgs(options) {
   return body;
 }
 
+const COOKIE_IMPORT_FORMATS = new Set(['auto', 'json', 'netscape', 'header', 'storage_state', 'base64']);
+
+async function cookieImportBody(path) {
+  let raw;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (error) {
+    throw new Error('Cookies file could not be read.', { cause: error });
+  }
+  const text = raw.replace(/^\uFEFF/, '');
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error('Cookies file is empty.');
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error('Cookies JSON file is not valid UTF-8 JSON.');
+    }
+    if (Array.isArray(parsed)) return { cookies: parsed };
+    if (isRecord(parsed)) {
+      const keys = Object.keys(parsed);
+      const isExportEnvelope =
+        ('count' in parsed || 'content' in parsed) &&
+        keys.every((key) => ['format', 'count', 'cookies', 'content'].includes(key));
+      if (isExportEnvelope) {
+        if (Array.isArray(parsed.cookies)) return { cookies: parsed.cookies };
+        if (typeof parsed.content === 'string' && parsed.content.trim()) {
+          return typeof parsed.format === 'string' && COOKIE_IMPORT_FORMATS.has(parsed.format)
+            ? { cookies: parsed.content, format: parsed.format }
+            : { cookies: parsed.content };
+        }
+      }
+      if (
+        Array.isArray(parsed.cookies) &&
+        Array.isArray(parsed.origins) &&
+        keys.every((key) => key === 'cookies' || key === 'origins')
+      ) {
+        return { cookies: text, format: 'storage_state' };
+      }
+      if ('cookies' in parsed) return parsed;
+      if (typeof parsed.name === 'string' && ('domain' in parsed || 'host' in parsed || 'Domain' in parsed)) {
+        return { cookies: [parsed] };
+      }
+    }
+    return parsed;
+  }
+  return { cookies: text };
+}
+
 async function main() {
   const [command, value, payload] = args;
   if (!command || ['help', '--help', '-h'].includes(command)) {
@@ -921,7 +971,7 @@ async function main() {
         'once [--headless] [--engine chromium|firefox] [--os OS] [--duration SEC] [--no-auto-close] [--url URL]... [--proxy URL] [--skip-proxy-check] [--stop-on-disconnect]',
         'cdp PROFILE_ID',
         'pages PROFILE_ID',
-        'cookies export|import|clear PROFILE_ID [JSON_FILE]',
+        'cookies export|import|clear PROFILE_ID [FILE]',
         'proxies [list | check PROXY_ID]',
         'windows arrange [--mode layout|grid|cascade] [--layout-id ID] [--display-id N] [--area X,Y,W,H] [--columns N] [--gap N] [--ids ID1,ID2]',
         'windows show|hide|focus|normal [PROFILE_ID]',
@@ -1002,17 +1052,17 @@ async function main() {
     const sub = value;
     const profileId = payload;
     if (!profileId || profileId.startsWith('--'))
-      throw new Error('Usage: cookies export|import|clear PROFILE_ID [JSON_FILE]');
+      throw new Error('Usage: cookies export|import|clear PROFILE_ID [FILE]');
     const base = '/api/v1/profiles/' + encodeURIComponent(profileId) + '/cookies';
     if (sub === 'export' && args.length === 3) {
       result = await restRequest('GET', base);
     } else if (sub === 'clear' && args.length === 3) {
       result = await restRequest('DELETE', base);
     } else if (sub === 'import' && args.length === 4) {
-      const body = await jsonFile(args[3], 'Cookies JSON file');
+      const body = await cookieImportBody(args[3]);
       result = await restRequest('PUT', base, body);
     } else {
-      throw new Error('Usage: cookies export|import|clear PROFILE_ID [JSON_FILE]');
+      throw new Error('Usage: cookies export|import|clear PROFILE_ID [FILE]');
     }
   } else if (command === 'proxies') {
     if (!value || (value === 'list' && args.length === 2)) {

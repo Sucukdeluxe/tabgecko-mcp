@@ -4,8 +4,8 @@ Official Model Context Protocol (MCP) stdio bridge (`tabgecko.mjs`), agent skill
 
 TabGecko is a dual-engine (Chromium and Firefox) anti-detect browser for Windows and macOS with a built-in authenticated Streamable HTTP MCP server exposing **391 MCP tools**:
 
-- **273 REST API tools** - profiles, fingerprints, groups, tags, proxies, cookies, bookmarks, extensions, encrypted vaults, team sharing, audit logs, and RPA workflows
-- **25 Browser tab tools (`page_*`)** - cross-engine (Chromium and Firefox) tab management, navigation, clicking, typing, key presses, hover, drag-and-drop, iframe clicks, select, scroll, wait, screenshots, text/HTML extraction, dialog handling, and uploads
+- **293 REST API tools** - profiles, fingerprints, groups, tags, proxies, cookies, bookmarks, extensions, encrypted vaults, team sharing, audit logs, and RPA workflows
+- **32 Browser tab tools (`page_*`)** - cross-engine (Chromium and Firefox) tab management, navigation, clicking, typing, key presses, hover, drag-and-drop, iframe clicks, select, scroll, wait, screenshots, text/HTML extraction, dialog handling, and uploads
 - **63 Chrome DevTools tools (`devtools_*`)** - DOM snapshots, CSS computed styles, Lighthouse audits, console/network inspection, performance traces & Core Web Vitals insights, heap snapshot memory leak diffing, logpoints, and isolated contexts
 - **3 Discovery & guide tools** - `list_mcp_tools`, `describe_mcp_tool`, and `get_mcp_guide` (English & German)
 
