@@ -37,6 +37,18 @@ const MOCK_TOOLS = [
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
   {
+    name: 'devtools_take_snapshot',
+    description: 'Capture Chromium DevTools snapshot.',
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: { profile_id: { type: 'string' } } },
+  },
+  {
+    name: 'get_proxies',
+    description: 'List saved proxies.',
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'page_snapshot',
     description: 'Capture interactive accessibility snapshot.',
     annotations: { readOnlyHint: true },
@@ -90,24 +102,12 @@ const MOCK_TOOLS = [
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: { profile_id: { type: 'string' } } },
   },
-  {
-    name: 'devtools_take_snapshot',
-    description: 'Capture Chromium DevTools snapshot.',
-    annotations: { readOnlyHint: true },
-    inputSchema: { type: 'object', properties: { profile_id: { type: 'string' } } },
-  },
-  {
-    name: 'get_proxies',
-    description: 'List saved proxies.',
-    annotations: { readOnlyHint: true },
-    inputSchema: { type: 'object', properties: {} },
-  },
 ];
 
 const PNG_1X1_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-async function startMockServer() {
+async function startMockServer(listTools, respond) {
   const recorded = [];
   const server = createServer(async (req, res) => {
     const chunks = [];
@@ -137,6 +137,7 @@ async function startMockServer() {
 
     if (req.method === 'POST' && url.pathname === '/mcp') {
       const rpc = JSON.parse(rawBody);
+      if (respond?.(rpc, res)) return;
       if (rpc.method === 'initialize') {
         res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'sess-test-1' });
         res.end(
@@ -153,6 +154,11 @@ async function startMockServer() {
         return;
       }
       if (rpc.method === 'tools/list') {
+        if (listTools) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: listTools(rpc.params?.cursor) }));
+          return;
+        }
         const toolset = url.searchParams.get('toolset') ?? 'full';
         const caps = (url.searchParams.get('caps') ?? '')
           .split(',')
@@ -324,11 +330,14 @@ function cleanBaseEnv(overrides) {
   return { ...env, ...overrides };
 }
 
-async function runCli(cliArgs, env) {
-  const { stdout, stderr } = await execFileAsync(process.execPath, [CLI_PATH, ...cliArgs], {
+async function runCli(cliArgs, env, { preload, input } = {}) {
+  const nodeArgs = preload ? ['--import', 'data:text/javascript,' + encodeURIComponent(preload)] : [];
+  const child = execFileAsync(process.execPath, [...nodeArgs, CLI_PATH, ...cliArgs], {
     windowsHide: true,
     env: cleanBaseEnv(env),
   });
+  if (input !== undefined) child.child.stdin.end(input);
+  const { stdout, stderr } = await child;
   return { stdout, stderr };
 }
 
@@ -504,22 +513,35 @@ test('stdio mcp bridge forwards --toolset/--caps flags and TABGECKO_MCP_TOOLSET/
         child.stdin.end();
       });
 
+    const checkBridge = ({ code, err, out }, search, included, excluded) => {
+      assert.equal(code, 0, err);
+      const posts = mock.recorded.filter((r) => r.method === 'POST' && r.pathname === '/mcp');
+      assert.deepEqual(posts.map((r) => r.search), [search, search]);
+      assert.deepEqual(posts.map((r) => JSON.parse(r.body).method), ['initialize', 'tools/list']);
+      const replies = out.trim().split('\n').map((line) => JSON.parse(line));
+      assert.deepEqual(replies.map((reply) => reply.id), [1, 2]);
+      for (const reply of replies) {
+        assert.equal(reply.jsonrpc, '2.0');
+        assert.equal('error' in reply, false);
+      }
+      assert.equal(replies[0].result.protocolVersion, '2025-11-25');
+      assert.equal(replies[0].result.serverInfo.name, 'tabgecko');
+      const names = replies[1].result.tools.map((tool) => tool.name);
+      assert.ok(names.includes(included));
+      assert.ok(!names.includes(excluded));
+      assert.equal(replies[1].result.nextCursor, 'page2');
+    };
+
     mock.recorded.length = 0;
     const flagRes = await runBridgeOnce(['mcp', '--toolset', 'core', '--caps', 'devtools_slim'], {});
-    assert.equal(flagRes.code, 0, flagRes.err);
-    const mcpPostsFlag = mock.recorded.filter((r) => r.method === 'POST' && r.pathname === '/mcp');
-    assert.ok(mcpPostsFlag.length >= 2);
-    assert.equal(mcpPostsFlag[0].search, '?toolset=core&caps=devtools_slim');
+    checkBridge(flagRes, '?toolset=core&caps=devtools_slim', 'devtools_take_snapshot', 'get_proxies');
 
     mock.recorded.length = 0;
     const envRes = await runBridgeOnce(['mcp'], {
       TABGECKO_MCP_TOOLSET: 'core',
       TABGECKO_MCP_CAPS: 'proxies',
     });
-    assert.equal(envRes.code, 0, envRes.err);
-    const mcpPostsEnv = mock.recorded.filter((r) => r.method === 'POST' && r.pathname === '/mcp');
-    assert.ok(mcpPostsEnv.length >= 2);
-    assert.equal(mcpPostsEnv[0].search, '?toolset=core&caps=proxies');
+    checkBridge(envRes, '?toolset=core&caps=proxies', 'get_proxies', 'devtools_take_snapshot');
   } finally {
     await mock.close();
   }
@@ -557,4 +579,241 @@ test('existing REST CLI commands and help remain backward compatible with zero e
   } finally {
     await mock.close();
   }
+});
+
+test('mcp list reads the final page even with more than 50 single-tool pages', async (t) => {
+  const mock = await startMockServer((cursor) => {
+    const index = Number(cursor ?? 0);
+    return {
+      tools: [{ name: 'get_notes_' + index }],
+      ...(index < 50 ? { nextCursor: String(index + 1) } : {}),
+    };
+  });
+  t.after(mock.close);
+  const env = { TABGECKO_MCP_URL: mock.baseUrl + '/mcp?page_size=1', TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  const list = JSON.parse((await runCli(['mcp', 'list'], env)).stdout);
+  assert.equal(list.total, 51);
+  assert.equal(list.items.at(-1).name, 'get_notes_50');
+});
+
+test('mcp list stops on a repeated cursor without printing a partial catalog', async (t) => {
+  const mock = await startMockServer(() => ({ tools: [], nextCursor: 'same' }));
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  await assert.rejects(
+    runCli(['mcp', 'list'], env),
+    (err) => err.code === 1 && !err.stdout && /repeated cursor/i.test(err.stderr),
+  );
+  assert.equal(mock.recorded.length, 2);
+});
+
+test('mcp list rejects an invalid catalog page instead of reporting an empty list', async (t) => {
+  const mock = await startMockServer(() => ({ tools: null }));
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  await assert.rejects(
+    runCli(['mcp', 'list'], env),
+    (err) => err.code === 1 && !err.stdout && /invalid tools\/list/i.test(err.stderr),
+  );
+});
+
+test('mcp list rejects malformed nextCursor values instead of dropping later pages', async (t) => {
+  const mock = await startMockServer(() => ({ tools: [], nextCursor: 1 }));
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  await assert.rejects(
+    runCli(['mcp', 'list'], env),
+    (err) => err.code === 1 && !err.stdout && /invalid tools\/list/i.test(err.stderr),
+  );
+});
+
+test('mcp list rejects unknown toolsets before making requests', async (t) => {
+  const mock = await startMockServer();
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  await assert.rejects(
+    runCli(['mcp', 'list', '--toolset=compcat'], env),
+    (err) => err.code === 1 && /Invalid --toolset/.test(err.stderr),
+  );
+  assert.equal(mock.recorded.length, 0);
+});
+
+test('mcp list preserves remote page_size, follows the cursor, and uses server categories', async () => {
+  const env = {
+    TABGECKO_MCP_URL: 'https://mcp.example.test/remote-mcp/v1/mcp?page_size=1',
+    TABGECKO_API_TOKEN: 'fixture',
+  };
+  const preload = `
+    globalThis.fetch = async (url, init) => {
+      if (new URL(url).search !== '?page_size=1') throw Error('missing page size');
+      const { id, params } = JSON.parse(init.body);
+      if (params.cursor !== undefined && params.cursor !== 'second') throw Error('unexpected cursor');
+      const second = params.cursor === 'second';
+      const tool = {
+        name: second ? 'get_profiles_id_snapshots' : 'get_search',
+        _meta: { 'io.tabgecko/category': second ? 'snapshots' : 'system' },
+      };
+      return Response.json({
+        jsonrpc: '2.0',
+        id,
+        result: { tools: [tool], nextCursor: second ? undefined : 'second' },
+      });
+    };
+  `;
+  const list = JSON.parse((await runCli(['mcp', 'list'], env, { preload })).stdout);
+  assert.deepEqual(list.items.map((item) => item.category), ['system', 'snapshots']);
+  const filtered = JSON.parse((await runCli(['mcp', 'list', '--category', 'snapshot'], env, { preload })).stdout);
+  assert.deepEqual(filtered.items.map((item) => item.name), ['get_profiles_id_snapshots']);
+});
+
+test('mcp list rejects malformed entries on later catalog pages', async (t) => {
+  let invalid;
+  const mock = await startMockServer((cursor) =>
+    cursor ? { tools: [invalid] } : { tools: [{ name: 'first' }], nextCursor: 'second' },
+  );
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  for (invalid of [null, {}, { name: 7 }, { name: ' ' }, []]) {
+    await assert.rejects(
+      runCli(['mcp', 'list'], env),
+      (error) => error.code === 1 && !error.stdout && /invalid tools\/list/i.test(error.stderr),
+    );
+  }
+});
+
+test('mcp call rejects invalid JSON-RPC envelopes and mismatched or missing results', async (t) => {
+  let reply;
+  const mock = await startMockServer(undefined, (_rpc, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(reply));
+    return true;
+  });
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  const valid = { jsonrpc: '2.0', id: 1, result: { content: [] } };
+  for (reply of [
+    {},
+    { jsonrpc: '2.0', id: 1 },
+    { ...valid, id: 2 },
+    { ...valid, id: '1' },
+    { ...valid, jsonrpc: '1.0' },
+    { ...valid, error: { code: -32600, message: 'invalid' } },
+    { ...valid, result: null },
+    { ...valid, result: {} },
+  ]) {
+    await assert.rejects(
+      runCli(['mcp', 'call', 'get_search'], env),
+      (error) => error.code === 1 && !error.stdout && /invalid/i.test(error.stderr),
+    );
+  }
+});
+
+test('mcp describe propagates transient failures instead of printing a partial schema', async (t) => {
+  const mock = await startMockServer(undefined, (rpc, res) => {
+    if (rpc.method !== 'tools/call') return false;
+    res.writeHead(429, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { code: 'rate_limit', message: 'Try later' } }));
+    return true;
+  });
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  await assert.rejects(
+    runCli(['mcp', 'describe', 'get_profiles'], env),
+    (error) => error.code === 1 && !error.stdout && /429.*rate_limit.*Try later/.test(error.stderr),
+  );
+  assert.equal(mock.recorded.length, 1);
+});
+
+test('mcp describe marks legacy list-only descriptions as reduced', async (t) => {
+  const list = () => ({ tools: [{ name: 'get_profiles', _meta: { 'io.tabgecko/category': 'custom' } }] });
+  const mock = await startMockServer(list, (rpc, res) => {
+    if (rpc.method !== 'tools/call') return false;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, error: { code: -32601, message: 'Method not found' } }));
+    return true;
+  });
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  const result = JSON.parse((await runCli(['mcp', 'describe', 'get_profiles'], env)).stdout);
+  assert.equal(result.name, 'get_profiles');
+  assert.equal(result.category, 'custom');
+  assert.equal(result.source, 'tools/list');
+  assert.equal(result.reduced, true);
+});
+
+for (const format of ['json', 'sse']) {
+  test('mcp reads fragmented UTF-8 ' + format + ' in linear work', async () => {
+    const env = { TABGECKO_MCP_URL: 'http://127.0.0.1/mcp', TABGECKO_API_TOKEN: 'fixture' };
+    const preload = `
+      const payload = JSON.stringify({
+        jsonrpc: '2.0', id: 1, result: { tools: [{ name: 'get_search', description: 'ü'.repeat(65000) }] },
+      });
+      const sse = ${format === 'sse'};
+      const bytes = Buffer.from(sse ? 'data: ' + payload + '\\r\\n\\r\\n' : payload);
+      globalThis.fetch = async () => {
+        let offset = 0;
+        const body = new ReadableStream({
+          pull(controller) {
+            if (offset >= bytes.length) return controller.close();
+            const end = Math.min(offset + 1023, bytes.length - 4 > offset ? bytes.length - 4 : offset + 1);
+            controller.enqueue(bytes.subarray(offset, end));
+            offset = end;
+          },
+        });
+        const response = new Response(body, {
+          headers: { 'content-type': sse ? 'text/event-stream' : 'application/json' },
+        });
+        let scanned = 0;
+        const byteLength = Buffer.byteLength;
+        Buffer.byteLength = (value, ...args) => {
+          if (typeof value === 'string') scanned += value.length;
+          return byteLength(value, ...args);
+        };
+        process.once('exit', () => process.stderr.write(String(scanned)));
+        return response;
+      };
+    `;
+    const result = await runCli(['mcp', 'list'], env, { preload });
+    assert.equal(JSON.parse(result.stdout).items[0].description, 'ü'.repeat(65000));
+    assert.ok(Number(result.stderr) < 400000, result.stderr);
+  });
+}
+
+test('stdio parses each input line once and replies to valid requests after malformed input', async (t) => {
+  const mock = await startMockServer();
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  const preload = `
+    const parse = JSON.parse;
+    let count = 0;
+    JSON.parse = (line, ...args) => {
+      if (typeof line === 'string' && line.includes('"method":"tools/list"')) count++;
+      return parse(line, ...args);
+    };
+    process.once('exit', () => process.stderr.write(String(count)));
+  `;
+  const input = 'bad\n' + JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/list' }) + '\n';
+  const result = await runCli(['mcp'], env, { preload, input });
+  const replies = result.stdout.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(replies[0].error.code, -32700);
+  assert.equal(replies[1].id, 7);
+  assert.equal(result.stderr, '1');
+});
+
+test('stdio exits unsuccessfully when a reply cannot be written', async (t) => {
+  const mock = await startMockServer();
+  t.after(mock.close);
+  const env = { TABGECKO_API_URL: mock.baseUrl, TABGECKO_API_TOKEN: 'tabge_test_secret' };
+  const preload = `
+    process.stdout.write = (_chunk, done) => {
+      queueMicrotask(() => done(new Error('synthetic write failure')));
+      return false;
+    };
+  `;
+  const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n';
+  await assert.rejects(
+    runCli(['mcp'], env, { preload, input }),
+    (error) => error.code === 1 && !error.stdout && /MCP.*(ausgabe|output)/i.test(error.stderr),
+  );
+  assert.equal(mock.recorded.length, 1);
 });

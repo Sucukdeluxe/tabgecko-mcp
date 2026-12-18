@@ -340,7 +340,8 @@ async function responseMessages(response, onMessage, options = {}) {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const sse =
     response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'text/event-stream';
-  let buffer = '';
+  const chunks = [];
+  let bytes = 0;
   let data = [];
   let eventBytes = 0;
   let complete = false;
@@ -366,40 +367,47 @@ async function responseMessages(response, onMessage, options = {}) {
       data.push(part);
     }
   };
-  const consume = async (text) => {
-    if (skipLf && text.length) {
-      if (text.startsWith('\n')) text = text.slice(1);
-      skipLf = false;
+  const append = (text, size) => {
+    bytes += size;
+    if (bytes > MAX_RESPONSE_BYTES) throw new Error('HTTP-Antwort zu groß');
+    if (text) chunks.push(text);
+  };
+  const consumeSse = async (text) => {
+    if (!text) return;
+    if (skipLf && text.startsWith('\n')) text = text.slice(1);
+    skipLf = false;
+    let start = 0;
+    for (const match of text.matchAll(/\r\n?|\n/g)) {
+      const part = text.slice(start, match.index);
+      append(part, Buffer.byteLength(part));
+      const value = chunks.join('');
+      chunks.length = 0;
+      bytes = 0;
+      await line(value);
+      if (complete) return;
+      start = match.index + match[0].length;
+      skipLf = match[0] === '\r' && start === text.length;
     }
-    buffer += text;
-    if (sse) {
-      let match;
-      while ((match = /[\r\n]/.exec(buffer))) {
-        const index = match.index;
-        const cr = buffer[index] === '\r';
-        await line(buffer.slice(0, index));
-        buffer = buffer.slice(index + 1);
-        if (cr) {
-          if (buffer.startsWith('\n')) buffer = buffer.slice(1);
-          else if (!buffer.length) skipLf = true;
-        }
-        if (complete) return;
-      }
-    }
-    if (Buffer.byteLength(buffer) > MAX_RESPONSE_BYTES) throw new Error('HTTP-Antwort zu groß');
+    const tail = text.slice(start);
+    append(tail, Buffer.byteLength(tail));
   };
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      await consume(decoder.decode(value, { stream: true }));
+      const text = decoder.decode(value, { stream: true });
+      if (sse) await consumeSse(text);
+      else append(text, value.byteLength);
       if (complete) return;
     }
-    await consume(decoder.decode());
     if (sse) {
+      await consumeSse(decoder.decode());
       if (!complete && options.requireResult !== false)
         throw new Error('SSE-Verbindung ohne Abschluss beendet');
-    } else await onMessage(JSON.parse(buffer));
+    } else {
+      append(decoder.decode(), 0);
+      await onMessage(JSON.parse(chunks.join('')));
+    }
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
@@ -493,11 +501,16 @@ async function runStdioBridge(input, output, env, options = {}) {
         resolve();
       }, options.writeTimeoutMs ?? 5000);
       timer.unref();
-      output.write(JSON.stringify(message) + '\n', (error) => {
+      const finish = (error) => {
         clearTimeout(timer);
         if (error) failOutput();
         resolve();
-      });
+      };
+      try {
+        output.write(JSON.stringify(message) + '\n', finish);
+      } catch (error) {
+        finish(error);
+      }
     });
   const rpcError = (id, code, message) => write({ jsonrpc: '2.0', id, error: { code, message } });
   const listenLegacy = (url, sessionId, protocol) => {
@@ -586,14 +599,7 @@ async function runStdioBridge(input, output, env, options = {}) {
       }
     })();
   };
-  const forward = async (line) => {
-    let message;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      await rpcError(null, -32700, 'Ungültiges JSON');
-      return;
-    }
+  const forward = async (line, message) => {
     if (!validRpcMessage(message)) {
       await rpcError(null, -32600, 'Ungültige JSON-RPC-Nachricht');
       return;
@@ -788,14 +794,15 @@ async function runStdioBridge(input, output, env, options = {}) {
       await rpcError(null, -32000, 'Zu viele MCP-Anfragen');
       return;
     }
-    const task = forward(line).finally(() => pending.delete(task));
-    pending.add(task);
     let message;
     try {
       message = JSON.parse(line);
     } catch {
+      await rpcError(null, -32700, 'Ungültiges JSON');
       return;
     }
+    const task = forward(line, message).finally(() => pending.delete(task));
+    pending.add(task);
     if (isRecord(message) && message.method === 'initialize') await task;
   };
   try {
@@ -837,6 +844,7 @@ async function runStdioBridge(input, output, env, options = {}) {
     output.off('error', failOutput);
     output.off('close', failOutput);
   }
+  if (outputFailed) throw new Error('MCP-Ausgabe fehlgeschlagen');
 }
 
 function parseProxyOption(raw) {
@@ -1037,20 +1045,26 @@ const MCP_CATEGORY_ALIASES = {
 function normalizeMcpCategory(value) {
   if (typeof value !== 'string') return '';
   const cleaned = value.trim().toLowerCase();
-  return MCP_CATEGORY_ALIASES[cleaned] ?? cleaned;
+  return Object.hasOwn(MCP_CATEGORY_ALIASES, cleaned) ? MCP_CATEGORY_ALIASES[cleaned] : cleaned;
 }
 
-function inferToolCategory(name) {
+function catalogCategory(tool) {
+  const category =
+    normalizeMcpCategory(tool._meta?.['io.tabgecko/category']) || normalizeMcpCategory(tool.category);
+  if (category) return category;
+  const { name } = tool;
+  if (name === 'get_search') return 'system';
+  if (name.includes('_profiles_id_snapshots')) return 'snapshots';
   if (['list_mcp_tools', 'describe_mcp_tool', 'get_mcp_guide', 'call_mcp_tool'].includes(name))
     return 'discovery';
   if (name.startsWith('page_')) return 'page';
   if (name.startsWith('devtools_')) return 'devtools';
-  const match = /^(?:get|post|put|patch|delete)_([a-z0-9]+)/.exec(name);
-  return match?.[1] ?? 'api';
+  const [method, resource] = name.split('_', 2);
+  return ['get', 'post', 'put', 'patch', 'delete'].includes(method) && resource ? resource : 'api';
 }
 
 function validateToolset(value) {
-  if (typeof value !== 'string' || !VALID_TOOLSET_RE.test(value))
+  if (!['core', 'compact', 'browser', 'full'].includes(value))
     throw new Error('Invalid --toolset value. Expected core, compact, browser, or full.');
   return value;
 }
@@ -1163,6 +1177,7 @@ async function mcpRpc(method, params = {}, options = {}) {
   if (hasControlCharacters(token))
     throw new Error('TABGECKO_API_TOKEN / ADBR_API_TOKEN contains invalid characters.');
   const timeout = mcpRequestTimeout(process.env);
+  const id = 1;
   let response;
   try {
     response = await fetch(url, {
@@ -1173,7 +1188,7 @@ async function mcpRpc(method, params = {}, options = {}) {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
       signal: AbortSignal.timeout(timeout),
     });
     if (response.status >= 300 && response.status < 400) {
@@ -1195,53 +1210,70 @@ async function mcpRpc(method, params = {}, options = {}) {
   await responseMessages(
     response,
     async (message) => {
-      if (isRecord(message) && !('method' in message)) reply = message;
+      if (!validRpcMessage(message)) {
+        if (!response.ok) {
+          const error = message?.error;
+          const code = typeof error?.code === 'string' ? error.code + ': ' : '';
+          const text = typeof error?.message === 'string' ? error.message : 'MCP request failed.';
+          throw new Error('HTTP ' + response.status + ': ' + code + text);
+        }
+        throw new Error('Invalid JSON-RPC response.');
+      }
+      if ('method' in message) {
+        if ('id' in message) throw new Error('Invalid JSON-RPC response: unexpected server request.');
+        return;
+      }
+      if (message.id !== id) throw new Error('Invalid JSON-RPC response ID.');
+      reply = message;
     },
     { requireResult: true },
   );
   if (!isRecord(reply)) throw new Error('MCP response is missing a result.');
-  if ('error' in reply && isRecord(reply.error)) {
-    const code =
-      typeof reply.error.code === 'string'
-        ? reply.error.code
-        : typeof reply.error.code === 'number'
-          ? String(reply.error.code)
-          : 'mcp.error';
-    const message = typeof reply.error.message === 'string' ? reply.error.message : 'MCP request failed.';
-    const err = new Error('MCP error (' + code + '): ' + message);
-    err.mcpCode = reply.error.code;
+  if ('error' in reply) {
+    const { code, message } = reply.error;
+    const prefix = response.ok ? '' : 'HTTP ' + response.status + ': ';
+    const err = new Error(prefix + 'MCP error (' + code + '): ' + message);
+    if (response.ok) err.mcpCode = code;
     throw err;
   }
   if (!response.ok) throw new Error('HTTP ' + response.status + ': MCP request failed.');
+  if (!isRecord(reply.result)) throw new Error('Invalid ' + method + ' result.');
   return reply.result;
 }
 
 async function mcpCallTool(name, toolArgs = {}, options = {}) {
   const result = await mcpRpc('tools/call', { name, arguments: toolArgs }, options);
-  if (isRecord(result) && result.isError === true) {
+  if (!Array.isArray(result.content)) throw new Error('Invalid tools/call result: expected a content array.');
+  if (result.isError === true) {
     const scErr = isRecord(result.structuredContent?.error) ? result.structuredContent.error : null;
     const code = typeof scErr?.code === 'string' ? scErr.code : '';
     const message =
       (typeof scErr?.message === 'string' && scErr.message) || extractTextContent(result) || 'MCP tool call failed.';
-    const err = new Error(code ? code + ': ' + message : message);
-    err.mcpToolErrorCode = code;
-    throw err;
+    throw new Error(code ? code + ': ' + message : message);
   }
   return result;
 }
 
 async function mcpListAllTools(options = {}) {
   const all = [];
+  const seen = new Set();
   let cursor;
-  for (let page = 0; page < 50; page++) {
+  for (let page = 0; page < 1_000; page++) {
     const params = cursor ? { cursor } : {};
     const result = await mcpRpc('tools/list', params, options);
-    const items = Array.isArray(result?.tools) ? result.tools : [];
-    all.push(...items);
-    if (typeof result?.nextCursor !== 'string' || !result.nextCursor) break;
+    if (!Array.isArray(result?.tools)) throw new Error('Invalid tools/list response: expected a tools array.');
+    for (const tool of result.tools) {
+      if (!isRecord(tool) || typeof tool.name !== 'string' || !tool.name.trim())
+        throw new Error('Invalid tools/list entry: expected a non-empty tool name.');
+      all.push(tool);
+    }
     cursor = result.nextCursor;
+    if (cursor == null || cursor === '') return all;
+    if (typeof cursor !== 'string') throw new Error('Invalid tools/list cursor.');
+    if (seen.has(cursor)) throw new Error('MCP tools/list returned a repeated cursor.');
+    seen.add(cursor);
   }
-  return all;
+  throw new Error('MCP tools/list exceeded the pagination limit.');
 }
 
 async function handleMcpCommand(subArgs) {
@@ -1304,14 +1336,11 @@ async function handleMcpCommand(subArgs) {
     const searchTokens = search ? search.split(/\s+/).filter(Boolean) : [];
     const items = tools
       .map((tool) => {
-        const name = String(tool?.name ?? '');
-        const cat = inferToolCategory(name);
-        const description = typeof tool?.description === 'string' ? tool.description : '';
         return {
-          name,
-          category: cat,
-          description,
-          read_only: Boolean(tool?.annotations?.readOnlyHint),
+          name: tool.name,
+          category: catalogCategory(tool),
+          description: typeof tool.description === 'string' ? tool.description : '',
+          read_only: Boolean(tool.annotations?.readOnlyHint),
         };
       })
       .filter((item) => {
@@ -1362,15 +1391,18 @@ async function handleMcpCommand(subArgs) {
           return { name: toolName, text };
         }
       }
+      throw new Error('Invalid describe_mcp_tool response: missing description.');
     } catch (error) {
-      if (error?.mcpToolErrorCode === 'mcp.tool_not_found') throw error;
+      if (error?.mcpCode !== -32601) throw error;
     }
     const tools = await mcpListAllTools({ toolset, caps });
     const found = tools.find((item) => item?.name === toolName);
     if (!found) throw new Error('MCP tool not found: ' + toolName);
     return {
       name: found.name,
-      category: inferToolCategory(String(found.name)),
+      category: catalogCategory(found),
+      source: 'tools/list',
+      reduced: true,
       description: found.description ?? '',
       inputSchema: found.inputSchema ?? null,
       ...(found.outputSchema ? { outputSchema: found.outputSchema } : {}),
