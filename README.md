@@ -242,4 +242,4 @@ TabGecko Remote MCP is listed as a verified first-party connector on the [Glama 
 - Glama Connector: https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp
 - Releases (Windows & macOS): https://github.com/Sucukdeluxe/tabgecko-releases
 - SDKs & OpenAPI (TypeScript, Python, C#): https://github.com/Sucukdeluxe/tabgecko-sdk
-- Pricing: Free tier (0€/mo, 10 profiles) · Premium (9.99€/mo, 25,000 profiles) · 1 month Premium free with code `TABGECKO10`
+- Pricing: Free tier (0€/mo, 10 profiles, 500 launches/day, 3 seats) · Premium (9.99€/mo, 10,000 profiles, 50,000 launches/day, 25 seats) · 1 month Premium free with code `TABGECKO10`
