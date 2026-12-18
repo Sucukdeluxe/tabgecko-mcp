@@ -11,13 +11,13 @@ TabGecko is a dual-engine (Chromium and Firefox) anti-detect browser for Windows
 
 ## Quick Install (`npx`)
 
-Once published to npm, stdio MCP clients can invoke the bridge directly without cloning this repository:
+Run the stdio MCP bridge directly from GitHub without cloning this repository (Node.js 22+, zero npm dependencies):
 
 ```bash
-npx -y tabgecko-mcp mcp
+npx -y github:Sucukdeluxe/tabgecko-mcp mcp
 ```
 
-Or run directly from a local clone (`node tabgecko.mjs mcp`, zero npm dependencies).
+Or run from a local clone (`node tabgecko.mjs mcp`). Once published on npm, `npx -y tabgecko-mcp mcp` works identically.
 
 ## Prerequisites
 
@@ -181,6 +181,14 @@ ADBR_MCP_URL = "http://127.0.0.1:47300/mcp"
 
 Ready-to-copy config files are also provided in [`configs/`](./configs/).
 
+## Starter Examples (`examples/`)
+
+- **Playwright (Node.js):** [`examples/playwright/connect-cdp.mjs`](./examples/playwright/connect-cdp.mjs) - starts an isolated TabGecko profile via Local REST API, attaches Playwright over CDP, runs a page check, and stops the profile cleanly.
+- **Playwright (Python):** [`examples/playwright/connect_cdp.py`](./examples/playwright/connect_cdp.py) - same workflow using Python `playwright.sync_api`.
+- **n8n Workflow:** [`examples/n8n/tabgecko-profile-workflow.json`](./examples/n8n/tabgecko-profile-workflow.json) - directly importable n8n workflow using `TABGECKO_API_TOKEN` to list, start, wait, and stop a TabGecko profile.
+
+Full setup guides: [Playwright Browser Automation](https://tabgecko.com/playwright-browser-automation/) and [n8n Browser Automation](https://tabgecko.com/n8n-browser-automation/).
+
 ---
 
 ## Using `tabgecko.mjs` as a CLI
@@ -230,6 +238,7 @@ TabGecko Remote MCP is listed as a verified first-party connector on the [Glama 
 
 - Website: https://tabgecko.com
 - Documentation: https://tabgecko.com/documentation/
+- Guides: [Playwright](https://tabgecko.com/playwright-browser-automation/) · [n8n](https://tabgecko.com/n8n-browser-automation/) · [Free Browser Tools](https://tabgecko.com/tools/)
 - Glama Connector: https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp
 - Releases (Windows & macOS): https://github.com/Sucukdeluxe/tabgecko-releases
 - SDKs & OpenAPI (TypeScript, Python, C#): https://github.com/Sucukdeluxe/tabgecko-sdk

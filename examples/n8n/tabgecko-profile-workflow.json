@@ -1,0 +1,101 @@
+{
+  "name": "TabGecko Local API - Start, Check Status, Stop Profile",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.TABGECKO_API_URL || 'http://127.0.0.1:47300'}}/api/v1/profiles?limit=1",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.TABGECKO_API_TOKEN}}"
+            }
+          ]
+        }
+      },
+      "id": "list-profiles",
+      "name": "List First TabGecko Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.TABGECKO_API_URL || 'http://127.0.0.1:47300'}}/api/v1/profiles/{{$json.data.items[0].id}}/start",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.TABGECKO_API_TOKEN}}"
+            }
+          ]
+        }
+      },
+      "id": "start-profile",
+      "name": "Start TabGecko Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "wait-session",
+      "name": "Wait 5s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [960, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.TABGECKO_API_URL || 'http://127.0.0.1:47300'}}/api/v1/profiles/{{$('List First TabGecko Profile').item.json.data.items[0].id}}/stop",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.TABGECKO_API_TOKEN}}"
+            }
+          ]
+        }
+      },
+      "id": "stop-profile",
+      "name": "Stop TabGecko Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 300]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [[{ "node": "List First TabGecko Profile", "type": "main", "index": 0 }]]
+    },
+    "List First TabGecko Profile": {
+      "main": [[{ "node": "Start TabGecko Profile", "type": "main", "index": 0 }]]
+    },
+    "Start TabGecko Profile": {
+      "main": [[{ "node": "Wait 5s", "type": "main", "index": 0 }]]
+    },
+    "Wait 5s": {
+      "main": [[{ "node": "Stop TabGecko Profile", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

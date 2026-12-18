@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
