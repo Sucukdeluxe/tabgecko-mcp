@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.tabgecko/tabgecko",
   "title": "TabGecko",
-  "description": "Control TabGecko browser profiles, tabs, Chrome DevTools, proxies, webhooks, and RPA via modular MCP toolsets (core, compact, browser, full).",
-  "version": "0.7.26",
+  "description": "Control TabGecko profiles, tabs, DevTools, proxies, webhooks, and RPA via modular MCP toolsets.",
+  "version": "0.7.27",
   "websiteUrl": "https://tabgecko.com",
   "icons": [
     {
