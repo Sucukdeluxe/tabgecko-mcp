@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "tabgecko": {
-      "serverUrl": "http://127.0.0.1:47300/mcp?toolset=browser",
+      "serverUrl": "http://127.0.0.1:47300/mcp?toolset=core",
       "headers": {
         "Authorization": "Bearer YOUR_TABGECKO_TOKEN"
       }

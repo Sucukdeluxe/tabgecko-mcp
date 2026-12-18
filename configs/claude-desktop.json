@@ -2,10 +2,10 @@
   "mcpServers": {
     "tabgecko": {
       "command": "node",
-      "args": ["/path/to/tabgecko.mjs", "mcp"],
+      "args": ["/path/to/tabgecko.mjs", "mcp", "--toolset", "core"],
       "env": {
-        "ADBR_API_TOKEN": "YOUR_TABGECKO_TOKEN",
-        "ADBR_MCP_URL": "http://127.0.0.1:47300/mcp"
+        "TABGECKO_API_TOKEN": "YOUR_TABGECKO_TOKEN",
+        "TABGECKO_MCP_URL": "http://127.0.0.1:47300/mcp"
       }
     }
   }

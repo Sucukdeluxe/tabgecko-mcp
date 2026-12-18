@@ -1,70 +1,70 @@
-# TabGecko MCP Server & Bridge (`com.tabgecko/tabgecko`)
+# TabGecko MCP Server, Bridge & CLI (`com.tabgecko/tabgecko`)
 
-Official Model Context Protocol (MCP) stdio bridge (`tabgecko.mjs`), agent skill (`SKILL.md`), client setup configurations, and MCP Registry metadata (`server.json`) for **[TabGecko](https://tabgecko.com)**.
+Official Model Context Protocol (MCP) stdio bridge and coding-agent CLI (`tabgecko.mjs`), agent skill (`SKILL.md`), client setup configurations (`configs/`), and MCP Registry metadata (`server.json`) for **[TabGecko](https://tabgecko.com)**.
 
-TabGecko is a dual-engine (Chromium and Firefox) anti-detect browser for Windows and macOS with a built-in authenticated Streamable HTTP MCP server exposing **391 MCP tools**:
+TabGecko is a dual-engine (Chromium and Firefox) anti-detect browser for Windows and macOS with a built-in authenticated Streamable HTTP MCP server featuring:
 
-- **293 REST API tools** - profiles, fingerprints, groups, tags, proxies, cookies, bookmarks, extensions, encrypted vaults, team sharing, audit logs, and RPA workflows
-- **32 Browser tab tools (`page_*`)** - cross-engine (Chromium and Firefox) tab management, navigation, clicking, typing, key presses, hover, drag-and-drop, iframe clicks, select, scroll, wait, screenshots, text/HTML extraction, dialog handling, and uploads
-- **63 Chrome DevTools tools (`devtools_*`)** - DOM snapshots, CSS computed styles, Lighthouse audits, console/network inspection, performance traces & Core Web Vitals insights, heap snapshot memory leak diffing, logpoints, and isolated contexts
-- **3 Discovery & guide tools** - `list_mcp_tools`, `describe_mcp_tool`, and `get_mcp_guide` (English & German)
+- **Modular `?toolset=core` (~24 tools, under 10,000 tokens)** - Discovery + `call_mcp_tool` meta-dispatcher, core profile/runtime lifecycle, and dual-engine `page_*` automation (`page_navigate`, `page_snapshot`, `page_markdown`, `page_text`, `page_click`, `page_click_at`, `page_type`, `page_fill_form`, `page_batch`, `page_screenshot`, `page_wait_for`, `page_evaluate`, `page_list`, `page_manual_review`, `page_resume`).
+- **Composable `?caps=...` capabilities** - Opt-in capability groups (`devtools_slim`, `devtools`, `heapsnapshot`, `rpa`, `team`, `proxies`, `cookies`, `extensions`, `accounts`, `storage`, `webhooks`, `tasks`, `all`) layered cleanly onto `core`, `compact`, or `browser`.
+- **Full REST, DevTools, Webhooks & RPA catalog** - Accessible directly via `?toolset=full` or on demand from `?toolset=core` through `list_mcp_tools`, `describe_mcp_tool`, and `call_mcp_tool` with full scope, `group_ids`, and Agency Leak Protection enforcement.
+- **MCP Tasks (`2026-07-28`) & Cursor Pagination** - Track async RPA, batch, cookie-robot, and import jobs via `tasks/list|get|result|cancel` and `tabgecko://tasks`.
 
 ## Quick Install (`npx`)
 
 Run the stdio MCP bridge directly from GitHub without cloning this repository (Node.js 22+, zero npm dependencies):
 
 ```bash
-npx -y github:Sucukdeluxe/tabgecko-mcp mcp
+npx -y github:Sucukdeluxe/tabgecko-mcp mcp --toolset core
 ```
 
-Or run from a local clone (`node tabgecko.mjs mcp`). Once published on npm, `npx -y tabgecko-mcp mcp` works identically.
+Or run from a local clone (`node tabgecko.mjs mcp --toolset core`). Once published on npm, `npx -y tabgecko-mcp mcp --toolset core` works identically.
 
 ## Prerequisites
 
 1. Install and launch **[TabGecko](https://github.com/Sucukdeluxe/tabgecko-releases/releases/latest)** (Windows or macOS) and sign in.
 2. Open **Settings -> API & MCP** in TabGecko:
    - Enable **Local API** and **MCP**.
-   - Create an MCP token (`tabge_...`) with the scopes you need.
+   - Create an MCP token (`tabge_...`) with the scopes (and optional profile group restriction) you need.
    - Note the local MCP URL shown by the app (default: `http://127.0.0.1:47300/mcp`).
-3. For stdio-only clients, **Node.js 22+** is required to run `tabgecko.mjs mcp` (zero npm dependencies).
+3. For stdio-only clients or CLI usage, **Node.js 22+** is required (zero npm dependencies).
 
-## Toolsets for Clients with Tool Caps
+## Modular Toolsets & Composable Capabilities
 
-Clients that enforce a tool limit (such as 128 tools) can append a `toolset` query parameter to the MCP URL:
+Connect with `?toolset=core` by default so clients like Cursor, VS Code, Claude, and OpenAI never hit tool limits or bloat their context window:
 
 | Endpoint | Included tools |
 | --- | --- |
-| `http://127.0.0.1:47300/mcp` | Full permitted catalogue (up to 391 tools) |
-| `http://127.0.0.1:47300/mcp?toolset=browser` | Browser `page_*`, Chrome DevTools `devtools_*`, discovery, and essential profile controls |
-| `http://127.0.0.1:47300/mcp?toolset=compact` | Browser `page_*`, Chrome DevTools `devtools_*`, and discovery tools |
+| `http://127.0.0.1:47300/mcp?toolset=core` | **Recommended default** - ~24 essential tools (< 10,000 tokens): Discovery + `call_mcp_tool`, core profile/runtime lifecycle, and core dual-engine `page_*` tools |
+| `http://127.0.0.1:47300/mcp?toolset=core&caps=devtools_slim,rpa` | Core toolset plus 5 slim Chrome DevTools tools and RPA workflow tools |
+| `http://127.0.0.1:47300/mcp?toolset=compact` | Lean core set (< 10,000 tokens, no unrequested DevTools/heapsnapshot tools) |
+| `http://127.0.0.1:47300/mcp?toolset=browser` | All `page_*`, Chrome DevTools `devtools_*`, discovery, and essential profile controls (<= 128 tools) |
+| `http://127.0.0.1:47300/mcp?toolset=full` | Full permitted catalog (default when `?toolset=` is omitted) |
 
-## Remote MCP over HTTPS
+Available `?caps=` values (comma-separated): `devtools_slim`, `devtools`, `heapsnapshot`, `rpa`, `team`, `proxies`, `cookies`, `extensions`, `accounts`, `storage`, `webhooks`, `tasks`, `all`.
 
-In **Settings -> API & MCP -> Remote MCP**, you can generate a time-limited outbound pairing URL and dedicated `tgrm_` access key:
+## Remote MCP over HTTPS (OAuth 2.1 & Pairing URLs)
 
-- URL: `https://tabgecko.com/remote-mcp/v1/pairs/<PAIR_ID>/mcp` (optionally with `?toolset=browser` or `?toolset=compact`)
-- Auth header: `Authorization: Bearer tgrm_...`
-- Also supported by `tabgecko.mjs mcp` via `ADBR_MCP_URL` + `ADBR_API_TOKEN`.
+- **OAuth 2.1 (1-click MCP clients):** `https://tabgecko.com/remote-mcp/v1/oauth/mcp?toolset=core` (Protected Resource Metadata: `https://tabgecko.com/.well-known/oauth-protected-resource`, Authorization Server Metadata: `https://tabgecko.com/.well-known/oauth-authorization-server`). Supports mandatory PKCE S256, RFC 7591 dynamic client registration, RFC 8707 resource indicators, device/scope/toolset/group consent, and rotating refresh tokens.
+- **Manual pairing URLs (`tgrm_`):** Generated in **Settings -> API & MCP -> Remote MCP** at `https://tabgecko.com/remote-mcp/v1/pairs/<PAIR_ID>/mcp?toolset=core` with `Authorization: Bearer tgrm_...`.
+- Both work through `tabgecko.mjs mcp` via `TABGECKO_MCP_URL` + `TABGECKO_API_TOKEN` (legacy `ADBR_*` env vars remain supported).
 
 ---
 
 ## Client Setup Configurations
 
-Replace `YOUR_TABGECKO_TOKEN` with your token from **Settings -> API & MCP** and `/path/to/tabgecko.mjs` with the local path to `tabgecko.mjs` from this repository.
+Replace `YOUR_TABGECKO_TOKEN` with your token from **Settings -> API & MCP** and `/path/to/tabgecko.mjs` with the local path to `tabgecko.mjs`. Ready-to-copy templates are in [`configs/`](./configs/).
 
 ### Claude Desktop (`claude_desktop_config.json`)
-
-Claude Desktop uses the local stdio bridge (`tabgecko.mjs mcp`):
 
 ```json
 {
   "mcpServers": {
     "tabgecko": {
       "command": "node",
-      "args": ["/path/to/tabgecko.mjs", "mcp"],
+      "args": ["/path/to/tabgecko.mjs", "mcp", "--toolset", "core"],
       "env": {
-        "ADBR_API_TOKEN": "YOUR_TABGECKO_TOKEN",
-        "ADBR_MCP_URL": "http://127.0.0.1:47300/mcp"
+        "TABGECKO_API_TOKEN": "YOUR_TABGECKO_TOKEN",
+        "TABGECKO_MCP_URL": "http://127.0.0.1:47300/mcp"
       }
     }
   }
@@ -76,25 +76,23 @@ Claude Desktop uses the local stdio bridge (`tabgecko.mjs mcp`):
 Streamable HTTP (recommended):
 
 ```bash
-claude mcp add --transport http tabgecko http://127.0.0.1:47300/mcp \
+claude mcp add --transport http tabgecko "http://127.0.0.1:47300/mcp?toolset=core" \
   --header "Authorization: Bearer YOUR_TABGECKO_TOKEN"
 ```
 
 Or via the stdio bridge:
 
 ```bash
-claude mcp add tabgecko -e ADBR_API_TOKEN=YOUR_TABGECKO_TOKEN -e ADBR_MCP_URL=http://127.0.0.1:47300/mcp -- node /path/to/tabgecko.mjs mcp
+claude mcp add tabgecko -e TABGECKO_API_TOKEN=YOUR_TABGECKO_TOKEN -e TABGECKO_MCP_URL=http://127.0.0.1:47300/mcp -- node /path/to/tabgecko.mjs mcp --toolset core
 ```
 
 ### Cursor (`.cursor/mcp.json`)
-
-Use `?toolset=browser` if you want a smaller toolset within Cursor's tool limit:
 
 ```json
 {
   "mcpServers": {
     "tabgecko": {
-      "url": "http://127.0.0.1:47300/mcp?toolset=browser",
+      "url": "http://127.0.0.1:47300/mcp?toolset=core",
       "headers": {
         "Authorization": "Bearer YOUR_TABGECKO_TOKEN"
       }
@@ -109,7 +107,7 @@ Use `?toolset=browser` if you want a smaller toolset within Cursor's tool limit:
 {
   "mcpServers": {
     "tabgecko": {
-      "serverUrl": "http://127.0.0.1:47300/mcp?toolset=browser",
+      "serverUrl": "http://127.0.0.1:47300/mcp?toolset=core",
       "headers": {
         "Authorization": "Bearer YOUR_TABGECKO_TOKEN"
       }
@@ -120,24 +118,10 @@ Use `?toolset=browser` if you want a smaller toolset within Cursor's tool limit:
 
 ### Codex CLI (`~/.codex/config.toml`)
 
-Streamable HTTP:
-
 ```toml
 [mcp_servers.tabgecko]
-url = "http://127.0.0.1:47300/mcp"
-bearer_token_env_var = "ADBR_API_TOKEN"
-```
-
-Or stdio bridge:
-
-```toml
-[mcp_servers.tabgecko]
-command = "node"
-args = ["/path/to/tabgecko.mjs", "mcp"]
-
-[mcp_servers.tabgecko.env]
-ADBR_API_TOKEN = "YOUR_TABGECKO_TOKEN"
-ADBR_MCP_URL = "http://127.0.0.1:47300/mcp"
+url = "http://127.0.0.1:47300/mcp?toolset=core"
+bearer_token_env_var = "TABGECKO_API_TOKEN"
 ```
 
 ### Antigravity (`mcp_config.json`)
@@ -146,7 +130,7 @@ ADBR_MCP_URL = "http://127.0.0.1:47300/mcp"
 {
   "mcpServers": {
     "tabgecko": {
-      "serverUrl": "http://127.0.0.1:47300/mcp",
+      "serverUrl": "http://127.0.0.1:47300/mcp?toolset=core",
       "headers": {
         "Authorization": "Bearer YOUR_TABGECKO_TOKEN"
       }
@@ -170,7 +154,7 @@ ADBR_MCP_URL = "http://127.0.0.1:47300/mcp"
   "servers": {
     "tabgecko": {
       "type": "http",
-      "url": "http://127.0.0.1:47300/mcp",
+      "url": "http://127.0.0.1:47300/mcp?toolset=core",
       "headers": {
         "Authorization": "Bearer ${input:tabgecko-token}"
       }
@@ -179,7 +163,67 @@ ADBR_MCP_URL = "http://127.0.0.1:47300/mcp"
 }
 ```
 
-Ready-to-copy config files are also provided in [`configs/`](./configs/).
+---
+
+## Coding-Agent CLI (`tabgecko.mjs`)
+
+In addition to `tabgecko.mjs mcp` (stdio bridge), `tabgecko.mjs` provides zero-dependency commands for token-efficient browser automation with disk offloading (`--out`), MCP inspection/execution, and Local REST API management:
+
+### Browser Page Commands (`page`)
+
+```bash
+export TABGECKO_API_TOKEN="YOUR_TABGECKO_TOKEN"
+
+node tabgecko.mjs page navigate <PROFILE_ID> https://example.com
+node tabgecko.mjs page snapshot <PROFILE_ID> --out snapshot.txt
+node tabgecko.mjs page markdown <PROFILE_ID> --main-only --out page.md
+node tabgecko.mjs page text <PROFILE_ID> --format markdown --out page.txt
+node tabgecko.mjs page click <PROFILE_ID> @e1 --humanized
+node tabgecko.mjs page click-at <PROFILE_ID> 320 180 --button left --humanized
+node tabgecko.mjs page type <PROFILE_ID> @e2 "hello@example.com" --humanized
+node tabgecko.mjs page batch <PROFILE_ID> --actions @steps.json --stop-on-error
+node tabgecko.mjs page screenshot <PROFILE_ID> --out shot.png
+```
+
+### MCP Inspector & Caller (`mcp`)
+
+```bash
+node tabgecko.mjs mcp list --toolset core
+node tabgecko.mjs mcp list --toolset core --caps devtools_slim,rpa --category devtools
+node tabgecko.mjs mcp list --search proxy
+node tabgecko.mjs mcp describe page_batch
+node tabgecko.mjs mcp call get_profiles --args '{"limit":10}'
+node tabgecko.mjs mcp call page_batch --args @batch-args.json --out batch-result.json
+```
+
+### Profile & Local API Commands
+
+```bash
+node tabgecko.mjs status
+node tabgecko.mjs profiles --limit 50
+node tabgecko.mjs start <PROFILE_ID> --headless
+node tabgecko.mjs stop <PROFILE_ID>
+node tabgecko.mjs once --headless --engine chromium --duration 60
+node tabgecko.mjs cdp <PROFILE_ID>
+node tabgecko.mjs cookies export <PROFILE_ID>
+node tabgecko.mjs request GET /api/v1/runtime
+```
+
+If `TABGECKO_API_URL` / `TABGECKO_MCP_URL` is omitted, `tabgecko.mjs` automatically discovers the running local instance from `runtime/api.json` inside TabGecko's local data directory.
+
+### Environment Variables
+
+| Variable | Description |
+| --- | --- |
+| `TABGECKO_API_TOKEN` | Required Bearer token (`tabge_...` for local API/MCP, `tgrm_...` / `tgrm_oa_...` for Remote MCP). Also accepts `TABGECKO_MCP_TOKEN`, `ADBR_API_TOKEN`, `ADBR_MCP_TOKEN`. |
+| `TABGECKO_MCP_URL` | Optional MCP endpoint URL (`http://127.0.0.1:47300/mcp` or Remote MCP HTTPS URL). Legacy `ADBR_MCP_URL` supported. |
+| `TABGECKO_MCP_TOOLSET` | Optional default MCP toolset (`core`, `compact`, `browser`, `full`) applied in stdio bridge and CLI `mcp`/`page` commands. Legacy `ADBR_MCP_TOOLSET` supported. |
+| `TABGECKO_MCP_CAPS` | Optional comma-separated MCP capability list (e.g. `devtools_slim,rpa`). Legacy `ADBR_MCP_CAPS` supported. |
+| `TABGECKO_API_URL` | Optional local REST API base URL (default discovered from `runtime/api.json`). Legacy `ADBR_API_URL` supported. |
+| `TABGECKO_MCP_TIMEOUT_MS` | Optional MCP request timeout in milliseconds (`1000`..`600000`, default `150000`). Legacy `ADBR_MCP_TIMEOUT_MS` supported. |
+| `TABGECKO_API_TIMEOUT_MS` | Optional CLI REST timeout in milliseconds (`1`..`300000`, default `30000`). Legacy `ADBR_API_TIMEOUT_MS` supported. |
+
+---
 
 ## Starter Examples (`examples/`)
 
@@ -189,38 +233,9 @@ Ready-to-copy config files are also provided in [`configs/`](./configs/).
 
 Full setup guides: [Playwright Browser Automation](https://tabgecko.com/playwright-browser-automation/) and [n8n Browser Automation](https://tabgecko.com/n8n-browser-automation/).
 
----
-
-## Using `tabgecko.mjs` as a CLI
-
-In addition to `tabgecko.mjs mcp` (stdio bridge), the script includes direct Local API commands:
-
-```bash
-export ADBR_API_TOKEN="YOUR_TABGECKO_TOKEN"
-node tabgecko.mjs status
-node tabgecko.mjs profiles --limit 50
-node tabgecko.mjs start <PROFILE_ID>
-node tabgecko.mjs stop <PROFILE_ID>
-node tabgecko.mjs request GET /api/v1/runtime
-```
-
-If `ADBR_API_URL` / `ADBR_MCP_URL` is omitted, `tabgecko.mjs` automatically discovers the running local instance from `runtime/api.json` inside TabGecko's local data directory.
-
-### Environment Variables
-
-| Variable | Description |
-| --- | --- |
-| `ADBR_API_TOKEN` | Required Bearer token (`tabge_...` for local API/MCP, `tgrm_...` for Remote MCP). `ADBR_MCP_TOKEN` is also accepted. |
-| `ADBR_MCP_URL` | Optional MCP endpoint URL (`http://127.0.0.1:47300/mcp` or Remote MCP `https://tabgecko.com/remote-mcp/v1/pairs/<ID>/mcp`). |
-| `ADBR_API_URL` | Optional local REST API base URL (default discovered from `runtime/api.json`). |
-| `ADBR_MCP_TIMEOUT_MS` | Optional MCP request timeout in milliseconds (`1000`..`600000`, default `150000`). |
-| `ADBR_API_TIMEOUT_MS` | Optional CLI REST timeout in milliseconds (`1`..`300000`, default `30000`). |
-
----
-
 ## Agent Skill (`SKILL.md`)
 
-[`SKILL.md`](./SKILL.md) contains operational instructions for AI coding agents working with TabGecko profiles, browser tabs, Chrome DevTools, proxies, extensions, and RPA workflows. Copy `SKILL.md` into your agent's skills directory (for example `.claude/skills/tabgecko-browser/SKILL.md` or `.agents/skills/tabgecko-browser/SKILL.md`).
+[`SKILL.md`](./SKILL.md) contains operational instructions for AI coding agents working with TabGecko profiles, browser tabs, Chrome DevTools, proxies, webhooks, extensions, and RPA workflows. Copy `SKILL.md` into your agent's skills directory (for example `.claude/skills/tabgecko-browser/SKILL.md` or `.agents/skills/tabgecko-browser/SKILL.md`).
 
 ## Supported MCP Protocol Versions
 

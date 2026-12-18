@@ -10,7 +10,7 @@
   "servers": {
     "tabgecko": {
       "type": "http",
-      "url": "http://127.0.0.1:47300/mcp",
+      "url": "http://127.0.0.1:47300/mcp?toolset=core",
       "headers": {
         "Authorization": "Bearer ${input:tabgecko-token}"
       }

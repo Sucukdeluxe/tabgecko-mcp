@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 const args = process.argv.slice(2);
 function readEnv(suffix, env = process.env) {
@@ -217,11 +217,26 @@ const MAX_PENDING = 8;
 const MAX_QUEUED = 128;
 const VERSION_META = 'io.modelcontextprotocol/protocolVersion';
 const REMOTE_MCP_PATH =
-  /^\/remote-mcp\/v1\/pairs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/mcp$/i;
+  /^\/remote-mcp\/v1\/(?:(?:oauth\/)?mcp|pairs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/mcp)$/i;
+const VALID_TOOLSET_RE = /^[a-z0-9_-]{1,32}$/i;
+const VALID_CAPS_RE = /^[a-z0-9_,-]{1,256}$/i;
 function allowedSearch(url) {
   if (!url.search) return true;
-  const entries = [...url.searchParams.entries()];
-  return entries.length === 1 && entries[0][0] === 'toolset' && /^[a-z0-9_-]{1,32}$/i.test(entries[0][1]);
+  const seen = new Set();
+  for (const [key, value] of url.searchParams.entries()) {
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (key === 'toolset') {
+      if (!VALID_TOOLSET_RE.test(value)) return false;
+    } else if (key === 'caps') {
+      if (!VALID_CAPS_RE.test(value)) return false;
+    } else if (key === 'page_size') {
+      if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 500) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
 }
 function transportErrorMessage(caught, aborted) {
   if (aborted) return 'MCP-Verbindung beendet';
@@ -264,7 +279,7 @@ function mcpRequestTimeout(env) {
     throw new Error('TABGECKO_MCP_TIMEOUT_MS / ADBR_MCP_TIMEOUT_MS must be an integer from 1000 to 600000.');
   return Number(value);
 }
-function resolveMcpUrl(env) {
+function resolveMcpUrl(env, overrides = {}) {
   let address = readEnv('MCP_URL', env) || readEnv('API_URL', env);
   if (!address) {
     let bootstrapDir = readEnv('BOOTSTRAP_DIR', env);
@@ -285,18 +300,35 @@ function resolveMcpUrl(env) {
   try {
     const url = new URL(address);
     if (url.username || url.password || url.hash) return null;
-    if (url.protocol === 'https:') {
-      if (!url.hostname || !allowedSearch(url) || !REMOTE_MCP_PATH.test(url.pathname)) return null;
-      return url.href;
+    const isRemote = url.protocol === 'https:';
+    if (isRemote) {
+      if (!url.hostname || !REMOTE_MCP_PATH.test(url.pathname)) return null;
+    } else {
+      if (
+        url.protocol !== 'http:' ||
+        !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
+        !['/', '/mcp', '/mcp/'].includes(url.pathname)
+      )
+        return null;
+      url.pathname = '/mcp';
     }
-    if (
-      url.protocol !== 'http:' ||
-      !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
-      !allowedSearch(url) ||
-      !['/', '/mcp', '/mcp/'].includes(url.pathname)
-    )
-      return null;
-    url.pathname = '/mcp';
+    const envToolset = readEnv('MCP_TOOLSET', env);
+    const envCaps = readEnv('MCP_CAPS', env);
+    if (overrides.toolset !== undefined) {
+      if (!VALID_TOOLSET_RE.test(overrides.toolset)) return null;
+      url.searchParams.set('toolset', overrides.toolset);
+    } else if (!url.searchParams.has('toolset') && envToolset) {
+      if (!VALID_TOOLSET_RE.test(envToolset)) return null;
+      url.searchParams.set('toolset', envToolset);
+    }
+    if (overrides.caps !== undefined) {
+      if (!VALID_CAPS_RE.test(overrides.caps)) return null;
+      url.searchParams.set('caps', overrides.caps);
+    } else if (!url.searchParams.has('caps') && envCaps) {
+      if (!VALID_CAPS_RE.test(envCaps)) return null;
+      url.searchParams.set('caps', envCaps);
+    }
+    if (!allowedSearch(url)) return null;
     return url.href;
   } catch {
     return null;
@@ -374,6 +406,10 @@ async function responseMessages(response, onMessage, options = {}) {
   }
 }
 async function runStdioBridge(input, output, env, options = {}) {
+  const mcpOverrides = {
+    ...(options.toolset !== undefined ? { toolset: options.toolset } : {}),
+    ...(options.caps !== undefined ? { caps: options.caps } : {}),
+  };
   const token = resolveToken(env);
   const requestTimeoutMs = options.requestTimeoutMs ?? mcpRequestTimeout(env);
   const abort = new AbortController();
@@ -582,7 +618,7 @@ async function runStdioBridge(input, output, env, options = {}) {
       }
       requests.set(request.id, controller);
     }
-    const url = resolveMcpUrl(env);
+    const url = resolveMcpUrl(env, mcpOverrides);
     if (!url) {
       await error('Keine gültige lokale MCP-Adresse verfügbar');
       requests.delete(request.id);
@@ -791,7 +827,7 @@ async function runStdioBridge(input, output, env, options = {}) {
     notificationsAbort?.abort();
     await notificationsTask;
     if (session) {
-      const url = resolveMcpUrl(env);
+      const url = resolveMcpUrl(env, mcpOverrides);
       if (url) await closeSession(url, session, version);
     }
     await Promise.allSettled([...closing]);
@@ -955,13 +991,887 @@ async function cookieImportBody(path) {
   return { cookies: text };
 }
 
+const MCP_CATEGORY_ALIASES = {
+  profile: 'profiles',
+  profiles: 'profiles',
+  proxy: 'proxies',
+  proxies: 'proxies',
+  proxys: 'proxies',
+  extension: 'extensions',
+  extensions: 'extensions',
+  runtime: 'runtime',
+  group: 'groups',
+  groups: 'groups',
+  bookmark: 'bookmarks',
+  bookmarks: 'bookmarks',
+  trash: 'trash',
+  kernel: 'kernels',
+  kernels: 'kernels',
+  backup: 'backups',
+  backups: 'backups',
+  audit: 'audit',
+  automation: 'automation',
+  rpa: 'automation',
+  workflow: 'automation',
+  workflows: 'automation',
+  cookie: 'cookies',
+  cookies: 'cookies',
+  page: 'page',
+  tabs: 'page',
+  devtools: 'devtools',
+  discovery: 'discovery',
+  team: 'team',
+  tag: 'tags',
+  tags: 'tags',
+  snapshot: 'snapshots',
+  snapshots: 'snapshots',
+  system: 'system',
+  account: 'account',
+  webhook: 'webhooks',
+  webhooks: 'webhooks',
+  task: 'tasks',
+  tasks: 'tasks',
+  storage: 'storage',
+};
+
+function normalizeMcpCategory(value) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value.trim().toLowerCase();
+  return MCP_CATEGORY_ALIASES[cleaned] ?? cleaned;
+}
+
+function inferToolCategory(name) {
+  if (['list_mcp_tools', 'describe_mcp_tool', 'get_mcp_guide', 'call_mcp_tool'].includes(name))
+    return 'discovery';
+  if (name.startsWith('page_')) return 'page';
+  if (name.startsWith('devtools_')) return 'devtools';
+  const match = /^(?:get|post|put|patch|delete)_([a-z0-9]+)/.exec(name);
+  return match?.[1] ?? 'api';
+}
+
+function validateToolset(value) {
+  if (typeof value !== 'string' || !VALID_TOOLSET_RE.test(value))
+    throw new Error('Invalid --toolset value. Expected core, compact, browser, or full.');
+  return value;
+}
+
+function validateCaps(value) {
+  if (typeof value !== 'string' || !VALID_CAPS_RE.test(value))
+    throw new Error('Invalid --caps value. Expected comma-separated capability names.');
+  return value;
+}
+
+function splitOptionToken(raw) {
+  if (!raw.startsWith('--')) return { flag: raw, inline: undefined };
+  const eq = raw.indexOf('=');
+  if (eq < 0) return { flag: raw, inline: undefined };
+  return { flag: raw.slice(0, eq), inline: raw.slice(eq + 1) };
+}
+
+function readOptionValue(list, index, inline, usage) {
+  if (inline !== undefined) {
+    if (!inline) throw new Error(usage);
+    return { value: inline, nextIndex: index };
+  }
+  const next = list[index + 1];
+  if (next === undefined || next.startsWith('--')) throw new Error(usage);
+  return { value: next, nextIndex: index + 1 };
+}
+
+async function parseJsonOrFile(raw, label, kind) {
+  let text;
+  if (raw.startsWith('@')) {
+    const filePath = raw.slice(1);
+    if (!filePath) throw new Error(label + ' file path is missing.');
+    try {
+      text = (await readFile(filePath, 'utf8')).replace(/^\uFEFF/, '');
+    } catch (error) {
+      throw new Error(label + ' file could not be read.', { cause: error });
+    }
+  } else {
+    text = raw;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(label + ' must be valid JSON.');
+  }
+  if (kind === 'object' && !isRecord(parsed)) throw new Error(label + ' must be a JSON object.');
+  if (kind === 'array' && !Array.isArray(parsed)) throw new Error(label + ' must be a JSON array.');
+  return parsed;
+}
+
+function extractTextContent(result) {
+  if (!isRecord(result) || !Array.isArray(result.content)) return '';
+  return result.content
+    .filter((entry) => isRecord(entry) && entry.type === 'text' && typeof entry.text === 'string')
+    .map((entry) => entry.text)
+    .join('\n');
+}
+
+function extractImageContent(result) {
+  if (isRecord(result) && Array.isArray(result.content)) {
+    const image = result.content.find(
+      (entry) => isRecord(entry) && entry.type === 'image' && typeof entry.data === 'string',
+    );
+    if (image) return { data: image.data, mimeType: typeof image.mimeType === 'string' ? image.mimeType : 'image/png' };
+  }
+  if (isRecord(result?.structuredContent)) {
+    const sc = result.structuredContent;
+    if (typeof sc.data === 'string')
+      return { data: sc.data, mimeType: typeof sc.mime_type === 'string' ? sc.mime_type : 'image/png' };
+    if (typeof sc.base64 === 'string')
+      return { data: sc.base64, mimeType: typeof sc.mime_type === 'string' ? sc.mime_type : 'image/png' };
+  }
+  return null;
+}
+
+async function writeTextOutput(outPath, content, meta) {
+  const absolute = resolve(outPath);
+  await mkdir(dirname(absolute), { recursive: true });
+  await writeFile(absolute, content, 'utf8');
+  return {
+    ok: true,
+    ...meta,
+    out: absolute,
+    bytes: Buffer.byteLength(content, 'utf8'),
+    lines: content.length === 0 ? 0 : content.split(/\r?\n/).length,
+    preview: content.slice(0, 400),
+  };
+}
+
+async function writeBinaryOutput(outPath, buffer, meta) {
+  const absolute = resolve(outPath);
+  await mkdir(dirname(absolute), { recursive: true });
+  await writeFile(absolute, buffer);
+  return {
+    ok: true,
+    ...meta,
+    out: absolute,
+    bytes: buffer.length,
+  };
+}
+
+async function mcpRpc(method, params = {}, options = {}) {
+  const url = resolveMcpUrl(process.env, {
+    ...(options.toolset !== undefined ? { toolset: options.toolset } : {}),
+    ...(options.caps !== undefined ? { caps: options.caps } : {}),
+  });
+  if (!url) throw new Error('No valid local or Remote MCP URL available. Start TabGecko or set TABGECKO_MCP_URL.');
+  if (!token.trim()) throw new Error('TABGECKO_API_TOKEN (or ADBR_API_TOKEN) is required.');
+  if (hasControlCharacters(token))
+    throw new Error('TABGECKO_API_TOKEN / ADBR_API_TOKEN contains invalid characters.');
+  const timeout = mcpRequestTimeout(process.env);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal: AbortSignal.timeout(timeout),
+    });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      throw new Error('HTTP ' + response.status + ': Redirects are not allowed.');
+    }
+  } catch (error) {
+    if (error.name === 'TimeoutError' || error.name === 'AbortError')
+      throw new Error('MCP request timed out.', { cause: error });
+    if (response?.status >= 300 && response.status < 400) throw error;
+    throw new Error('MCP connection failed. Check the application and MCP URL.', { cause: error });
+  }
+  let reply;
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (!response.ok && !contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
+    await response.body?.cancel();
+    throw new Error('HTTP ' + response.status + ': MCP request failed.');
+  }
+  await responseMessages(
+    response,
+    async (message) => {
+      if (isRecord(message) && !('method' in message)) reply = message;
+    },
+    { requireResult: true },
+  );
+  if (!isRecord(reply)) throw new Error('MCP response is missing a result.');
+  if ('error' in reply && isRecord(reply.error)) {
+    const code =
+      typeof reply.error.code === 'string'
+        ? reply.error.code
+        : typeof reply.error.code === 'number'
+          ? String(reply.error.code)
+          : 'mcp.error';
+    const message = typeof reply.error.message === 'string' ? reply.error.message : 'MCP request failed.';
+    const err = new Error('MCP error (' + code + '): ' + message);
+    err.mcpCode = reply.error.code;
+    throw err;
+  }
+  if (!response.ok) throw new Error('HTTP ' + response.status + ': MCP request failed.');
+  return reply.result;
+}
+
+async function mcpCallTool(name, toolArgs = {}, options = {}) {
+  const result = await mcpRpc('tools/call', { name, arguments: toolArgs }, options);
+  if (isRecord(result) && result.isError === true) {
+    const scErr = isRecord(result.structuredContent?.error) ? result.structuredContent.error : null;
+    const code = typeof scErr?.code === 'string' ? scErr.code : '';
+    const message =
+      (typeof scErr?.message === 'string' && scErr.message) || extractTextContent(result) || 'MCP tool call failed.';
+    const err = new Error(code ? code + ': ' + message : message);
+    err.mcpToolErrorCode = code;
+    throw err;
+  }
+  return result;
+}
+
+async function mcpListAllTools(options = {}) {
+  const all = [];
+  let cursor;
+  for (let page = 0; page < 50; page++) {
+    const params = cursor ? { cursor } : {};
+    const result = await mcpRpc('tools/list', params, options);
+    const items = Array.isArray(result?.tools) ? result.tools : [];
+    all.push(...items);
+    if (typeof result?.nextCursor !== 'string' || !result.nextCursor) break;
+    cursor = result.nextCursor;
+  }
+  return all;
+}
+
+async function handleMcpCommand(subArgs) {
+  if (subArgs.length === 0) {
+    await runStdioBridge(process.stdin, process.stdout, process.env);
+    return undefined;
+  }
+  const first = subArgs[0];
+  if (first.startsWith('--')) {
+    const usage = 'Usage: mcp [--toolset core|compact|browser|full] [--caps LIST]';
+    let toolset;
+    let caps;
+    for (let i = 0; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--toolset') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        toolset = validateToolset(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--caps') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        caps = validateCaps(read.value);
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    await runStdioBridge(process.stdin, process.stdout, process.env, { toolset, caps });
+    return undefined;
+  }
+  if (first === 'list') {
+    const usage =
+      'Usage: mcp list [--toolset core|compact|browser|full] [--caps LIST] [--category CAT] [--search QUERY]';
+    let toolset;
+    let caps;
+    let category;
+    let search;
+    for (let i = 1; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--toolset') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        toolset = validateToolset(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--caps') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        caps = validateCaps(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--category') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        category = normalizeMcpCategory(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--search') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        search = read.value.trim().toLowerCase();
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const tools = await mcpListAllTools({ toolset, caps });
+    const searchTokens = search ? search.split(/\s+/).filter(Boolean) : [];
+    const items = tools
+      .map((tool) => {
+        const name = String(tool?.name ?? '');
+        const cat = inferToolCategory(name);
+        const description = typeof tool?.description === 'string' ? tool.description : '';
+        return {
+          name,
+          category: cat,
+          description,
+          read_only: Boolean(tool?.annotations?.readOnlyHint),
+        };
+      })
+      .filter((item) => {
+        if (category && item.category !== category) return false;
+        if (searchTokens.length > 0) {
+          const haystack = (item.name + ' ' + item.description + ' ' + item.category).toLowerCase();
+          if (!searchTokens.every((t) => haystack.includes(t))) return false;
+        }
+        return true;
+      });
+    return {
+      ...(toolset ? { toolset } : {}),
+      ...(caps ? { caps } : {}),
+      ...(category ? { category } : {}),
+      ...(search ? { search } : {}),
+      total: items.length,
+      items,
+    };
+  }
+  if (first === 'describe') {
+    const usage = 'Usage: mcp describe TOOL_NAME [--toolset core|compact|browser|full] [--caps LIST]';
+    const toolName = subArgs[1];
+    if (!toolName || toolName.startsWith('--')) throw new Error(usage);
+    let toolset;
+    let caps;
+    for (let i = 2; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--toolset') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        toolset = validateToolset(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--caps') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        caps = validateCaps(read.value);
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    try {
+      const described = await mcpCallTool('describe_mcp_tool', { name: toolName }, { toolset, caps });
+      if (isRecord(described?.structuredContent)) return described.structuredContent;
+      const text = extractTextContent(described);
+      if (text) {
+        try {
+          return JSON.parse(text);
+        } catch {
+          return { name: toolName, text };
+        }
+      }
+    } catch (error) {
+      if (error?.mcpToolErrorCode === 'mcp.tool_not_found') throw error;
+    }
+    const tools = await mcpListAllTools({ toolset, caps });
+    const found = tools.find((item) => item?.name === toolName);
+    if (!found) throw new Error('MCP tool not found: ' + toolName);
+    return {
+      name: found.name,
+      category: inferToolCategory(String(found.name)),
+      description: found.description ?? '',
+      inputSchema: found.inputSchema ?? null,
+      ...(found.outputSchema ? { outputSchema: found.outputSchema } : {}),
+      ...(found.annotations ? { annotations: found.annotations } : {}),
+    };
+  }
+  if (first === 'call') {
+    const usage =
+      'Usage: mcp call TOOL_NAME [--args JSON|@FILE] [--toolset core|compact|browser|full] [--caps LIST] [--out FILE]';
+    const toolName = subArgs[1];
+    if (!toolName || toolName.startsWith('--')) throw new Error(usage);
+    let rawArgs;
+    let toolset;
+    let caps;
+    let outPath;
+    for (let i = 2; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--args') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        rawArgs = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--toolset') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        toolset = validateToolset(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--caps') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        caps = validateCaps(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--out') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        outPath = read.value;
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const toolArgs = rawArgs !== undefined ? await parseJsonOrFile(rawArgs, '--args', 'object') : {};
+    const result = await mcpCallTool(toolName, toolArgs, { toolset, caps });
+    if (outPath) {
+      const image = extractImageContent(result);
+      if (image) {
+        return writeBinaryOutput(outPath, Buffer.from(image.data, 'base64'), {
+          tool: toolName,
+          mime_type: image.mimeType,
+        });
+      }
+      const payload = isRecord(result?.structuredContent) ? result.structuredContent : result;
+      return writeTextOutput(outPath, JSON.stringify(payload, null, 2) + '\n', { tool: toolName });
+    }
+    return isRecord(result?.structuredContent) ? result.structuredContent : result;
+  }
+  throw new Error(
+    'Usage: mcp [--toolset NAME] [--caps LIST] | mcp list [...] | mcp describe TOOL | mcp call TOOL [--args JSON|@FILE]',
+  );
+}
+
+function selectorOrRefArgs(target) {
+  return target.startsWith('@') ? { ref: target } : { selector: target };
+}
+
+async function handlePageCommand(subArgs) {
+  const action = subArgs[0];
+  const profileId = subArgs[1];
+  if (!action || !profileId || profileId.startsWith('--')) {
+    throw new Error(
+      'Usage: page snapshot|markdown|text|navigate|click|click-at|type|batch|screenshot PROFILE_ID ...',
+    );
+  }
+  if (action === 'snapshot') {
+    const usage = 'Usage: page snapshot PROFILE_ID [--out FILE] [--target TAB_ID] [--wrap-untrusted]';
+    let outPath;
+    let targetId;
+    let wrapUntrusted;
+    for (let i = 2; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--out') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        outPath = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--target') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        targetId = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--wrap-untrusted') {
+        wrapUntrusted = true;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const toolArgs = {
+      profile_id: profileId,
+      ...(targetId ? { target_id: targetId } : {}),
+      ...(wrapUntrusted ? { wrap_untrusted: true } : {}),
+    };
+    const result = await mcpCallTool('page_snapshot', toolArgs);
+    const sc = isRecord(result?.structuredContent) ? result.structuredContent : null;
+    if (outPath) {
+      const content =
+        typeof sc?.snapshot === 'string'
+          ? sc.snapshot
+          : extractTextContent(result) || JSON.stringify(sc ?? result, null, 2);
+      return writeTextOutput(outPath, content, {
+        tool: 'page_snapshot',
+        profile_id: profileId,
+        ...(typeof sc?.target_id === 'string' ? { target_id: sc.target_id } : {}),
+        ...(typeof sc?.url === 'string' ? { url: sc.url } : {}),
+        ...(typeof sc?.title === 'string' ? { title: sc.title } : {}),
+        ...(typeof sc?.refs_count === 'number' ? { refs_count: sc.refs_count } : {}),
+      });
+    }
+    return sc ?? result;
+  }
+  if (action === 'markdown') {
+    const usage =
+      'Usage: page markdown PROFILE_ID [--main-only|--no-main-only] [--selector CSS] [--max-chars N] [--target TAB_ID] [--wrap-untrusted] [--out FILE]';
+    let mainOnly;
+    let selector;
+    let maxChars;
+    let targetId;
+    let wrapUntrusted;
+    let outPath;
+    for (let i = 2; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--main-only') {
+        mainOnly = true;
+      } else if (flag === '--no-main-only') {
+        mainOnly = false;
+      } else if (flag === '--selector') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        selector = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--max-chars') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        if (!/^\d+$/.test(read.value) || Number(read.value) < 1) throw new Error(usage);
+        maxChars = Number(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--target') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        targetId = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--wrap-untrusted') {
+        wrapUntrusted = true;
+      } else if (flag === '--out') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        outPath = read.value;
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const toolArgs = {
+      profile_id: profileId,
+      ...(mainOnly !== undefined ? { main_only: mainOnly } : {}),
+      ...(selector ? { selector } : {}),
+      ...(maxChars !== undefined ? { max_chars: maxChars } : {}),
+      ...(targetId ? { target_id: targetId } : {}),
+      ...(wrapUntrusted ? { wrap_untrusted: true } : {}),
+    };
+    const result = await mcpCallTool('page_markdown', toolArgs);
+    const sc = isRecord(result?.structuredContent) ? result.structuredContent : null;
+    if (outPath) {
+      const content =
+        typeof sc?.markdown === 'string'
+          ? sc.markdown
+          : extractTextContent(result) || JSON.stringify(sc ?? result, null, 2);
+      return writeTextOutput(outPath, content, {
+        tool: 'page_markdown',
+        profile_id: profileId,
+        ...(typeof sc?.target_id === 'string' ? { target_id: sc.target_id } : {}),
+        ...(typeof sc?.url === 'string' ? { url: sc.url } : {}),
+        ...(typeof sc?.title === 'string' ? { title: sc.title } : {}),
+      });
+    }
+    return sc ?? result;
+  }
+  if (action === 'text') {
+    const usage =
+      'Usage: page text PROFILE_ID [--format text|markdown] [--selector CSS] [--max-chars N] [--target TAB_ID] [--wrap-untrusted] [--out FILE]';
+    let format;
+    let selector;
+    let maxChars;
+    let targetId;
+    let wrapUntrusted;
+    let outPath;
+    for (let i = 2; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--format') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        if (!['text', 'markdown'].includes(read.value)) throw new Error(usage);
+        format = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--selector') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        selector = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--max-chars') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        if (!/^\d+$/.test(read.value) || Number(read.value) < 1) throw new Error(usage);
+        maxChars = Number(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--target') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        targetId = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--wrap-untrusted') {
+        wrapUntrusted = true;
+      } else if (flag === '--out') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        outPath = read.value;
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const toolArgs = {
+      profile_id: profileId,
+      ...(format ? { format } : {}),
+      ...(selector ? { selector } : {}),
+      ...(maxChars !== undefined ? { max_chars: maxChars } : {}),
+      ...(targetId ? { target_id: targetId } : {}),
+      ...(wrapUntrusted ? { wrap_untrusted: true } : {}),
+    };
+    const result = await mcpCallTool('page_text', toolArgs);
+    const sc = isRecord(result?.structuredContent) ? result.structuredContent : null;
+    if (outPath) {
+      const content =
+        typeof sc?.text === 'string'
+          ? sc.text
+          : typeof sc?.markdown === 'string'
+            ? sc.markdown
+            : extractTextContent(result);
+      return writeTextOutput(outPath, content, {
+        tool: 'page_text',
+        profile_id: profileId,
+        ...(typeof sc?.target_id === 'string' ? { target_id: sc.target_id } : {}),
+        ...(typeof sc?.format === 'string' ? { format: sc.format } : format ? { format } : {}),
+      });
+    }
+    return sc ?? result;
+  }
+  if (action === 'navigate') {
+    const usage = 'Usage: page navigate PROFILE_ID URL [--target TAB_ID] [--timeout-ms N]';
+    const url = subArgs[2];
+    if (!url || url.startsWith('--')) throw new Error(usage);
+    let targetId;
+    let timeoutMs;
+    for (let i = 3; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--target') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        targetId = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--timeout-ms') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        if (!/^\d+$/.test(read.value)) throw new Error(usage);
+        timeoutMs = Number(read.value);
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const result = await mcpCallTool('page_navigate', {
+      profile_id: profileId,
+      url,
+      ...(targetId ? { target_id: targetId } : {}),
+      ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
+    });
+    return isRecord(result?.structuredContent) ? result.structuredContent : result;
+  }
+  if (action === 'click') {
+    const usage = 'Usage: page click PROFILE_ID REF_OR_SELECTOR [--humanized] [--target TAB_ID]';
+    const target = subArgs[2];
+    if (!target || target.startsWith('--')) throw new Error(usage);
+    let humanized;
+    let targetId;
+    for (let i = 3; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--humanized') {
+        humanized = true;
+      } else if (flag === '--target') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        targetId = read.value;
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const result = await mcpCallTool('page_click', {
+      profile_id: profileId,
+      ...selectorOrRefArgs(target),
+      ...(humanized ? { humanized: true } : {}),
+      ...(targetId ? { target_id: targetId } : {}),
+    });
+    return isRecord(result?.structuredContent) ? result.structuredContent : result;
+  }
+  if (action === 'click-at') {
+    const usage =
+      'Usage: page click-at PROFILE_ID X Y [--button left|right|middle] [--click-count 1|2|3] [--humanized] [--target TAB_ID]';
+    const rawX = subArgs[2];
+    const rawY = subArgs[3];
+    if (rawX === undefined || rawY === undefined) throw new Error(usage);
+    const x = Number(rawX);
+    const y = Number(rawY);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) throw new Error(usage);
+    let button;
+    let clickCount;
+    let humanized;
+    let targetId;
+    for (let i = 4; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--button') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        if (!['left', 'right', 'middle'].includes(read.value)) throw new Error(usage);
+        button = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--click-count') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        if (!['1', '2', '3'].includes(read.value)) throw new Error(usage);
+        clickCount = Number(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--humanized') {
+        humanized = true;
+      } else if (flag === '--target') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        targetId = read.value;
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const result = await mcpCallTool('page_click_at', {
+      profile_id: profileId,
+      x,
+      y,
+      ...(button ? { button } : {}),
+      ...(clickCount !== undefined ? { click_count: clickCount } : {}),
+      ...(humanized ? { humanized: true } : {}),
+      ...(targetId ? { target_id: targetId } : {}),
+    });
+    return isRecord(result?.structuredContent) ? result.structuredContent : result;
+  }
+  if (action === 'type') {
+    const usage = 'Usage: page type PROFILE_ID REF_OR_SELECTOR TEXT [--humanized] [--clear] [--target TAB_ID]';
+    const target = subArgs[2];
+    const text = subArgs[3];
+    if (!target || target.startsWith('--') || text === undefined) throw new Error(usage);
+    let humanized;
+    let clear;
+    let targetId;
+    for (let i = 4; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--humanized') {
+        humanized = true;
+      } else if (flag === '--clear') {
+        clear = true;
+      } else if (flag === '--target') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        targetId = read.value;
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const result = await mcpCallTool('page_type', {
+      profile_id: profileId,
+      ...selectorOrRefArgs(target),
+      text,
+      ...(humanized ? { humanized: true } : {}),
+      ...(clear ? { clear: true } : {}),
+      ...(targetId ? { target_id: targetId } : {}),
+    });
+    return isRecord(result?.structuredContent) ? result.structuredContent : result;
+  }
+  if (action === 'batch') {
+    const usage =
+      'Usage: page batch PROFILE_ID --actions JSON|@FILE [--stop-on-error|--no-stop-on-error] [--humanized] [--timeout-ms N] [--target TAB_ID] [--out FILE]';
+    let rawActions;
+    let stopOnError;
+    let humanized;
+    let timeoutMs;
+    let targetId;
+    let outPath;
+    for (let i = 2; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--actions') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        rawActions = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--stop-on-error') {
+        stopOnError = true;
+      } else if (flag === '--no-stop-on-error' || flag === '--continue-on-error') {
+        stopOnError = false;
+      } else if (flag === '--humanized') {
+        humanized = true;
+      } else if (flag === '--timeout-ms') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        if (!/^\d+$/.test(read.value)) throw new Error(usage);
+        timeoutMs = Number(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--target') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        targetId = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--out') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        outPath = read.value;
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    if (rawActions === undefined) throw new Error(usage);
+    const actions = await parseJsonOrFile(rawActions, '--actions', 'array');
+    const result = await mcpCallTool('page_batch', {
+      profile_id: profileId,
+      actions,
+      ...(stopOnError !== undefined ? { stop_on_error: stopOnError } : {}),
+      ...(humanized ? { humanized: true } : {}),
+      ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
+      ...(targetId ? { target_id: targetId } : {}),
+    });
+    const payload = isRecord(result?.structuredContent) ? result.structuredContent : result;
+    if (outPath) {
+      return writeTextOutput(outPath, JSON.stringify(payload, null, 2) + '\n', {
+        tool: 'page_batch',
+        profile_id: profileId,
+      });
+    }
+    return payload;
+  }
+  if (action === 'screenshot') {
+    const usage =
+      'Usage: page screenshot PROFILE_ID [--full-page] [--selector CSS] [--format png|jpeg] [--quality 0..100] [--target TAB_ID] [--out FILE]';
+    let fullPage;
+    let selector;
+    let format;
+    let quality;
+    let targetId;
+    let outPath;
+    for (let i = 2; i < subArgs.length; i++) {
+      const { flag, inline } = splitOptionToken(subArgs[i]);
+      if (flag === '--full-page') {
+        fullPage = true;
+      } else if (flag === '--selector') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        selector = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--format') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        if (!['png', 'jpeg'].includes(read.value)) throw new Error(usage);
+        format = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--quality') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        if (!/^\d+$/.test(read.value) || Number(read.value) > 100) throw new Error(usage);
+        quality = Number(read.value);
+        i = read.nextIndex;
+      } else if (flag === '--target') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        targetId = read.value;
+        i = read.nextIndex;
+      } else if (flag === '--out') {
+        const read = readOptionValue(subArgs, i, inline, usage);
+        outPath = read.value;
+        i = read.nextIndex;
+      } else {
+        throw new Error(usage);
+      }
+    }
+    const result = await mcpCallTool('page_screenshot', {
+      profile_id: profileId,
+      ...(fullPage ? { full_page: true } : {}),
+      ...(selector ? { selector } : {}),
+      ...(format ? { format } : {}),
+      ...(quality !== undefined ? { quality } : {}),
+      ...(targetId ? { target_id: targetId } : {}),
+    });
+    if (outPath) {
+      const image = extractImageContent(result);
+      if (!image) throw new Error('page_screenshot did not return image data.');
+      return writeBinaryOutput(outPath, Buffer.from(image.data, 'base64'), {
+        tool: 'page_screenshot',
+        profile_id: profileId,
+        mime_type: image.mimeType,
+      });
+    }
+    return isRecord(result?.structuredContent) ? result.structuredContent : result;
+  }
+  throw new Error(
+    'Usage: page snapshot|markdown|text|navigate|click|click-at|type|batch|screenshot PROFILE_ID ...',
+  );
+}
+
 async function main() {
   const [command, value, payload] = args;
   if (!command || ['help', '--help', '-h'].includes(command)) {
     console.log(
       [
-        'TabGecko Local API CLI - Node.js 22+',
-        'Set TABGECKO_API_TOKEN (or legacy ADBR_API_TOKEN) and optionally TABGECKO_API_URL or TABGECKO_MCP_URL (Remote MCP). Start the desktop app first for local access.',
+        'TabGecko Local API & MCP CLI - Node.js 22+',
+        'Set TABGECKO_API_TOKEN (or legacy ADBR_API_TOKEN) and optionally TABGECKO_API_URL, TABGECKO_MCP_URL, TABGECKO_MCP_TOOLSET (e.g. core), or TABGECKO_MCP_CAPS. Start the desktop app first for local access.',
         '',
         'status',
         'profiles [--limit 1..100] [--cursor CURSOR]',
@@ -972,6 +1882,15 @@ async function main() {
         'once [--headless] [--engine chromium|firefox] [--os OS] [--duration SEC] [--no-auto-close] [--url URL]... [--proxy URL] [--skip-proxy-check] [--stop-on-disconnect]',
         'cdp PROFILE_ID',
         'pages PROFILE_ID',
+        'page snapshot PROFILE_ID [--out FILE] [--target TAB_ID]',
+        'page markdown PROFILE_ID [--main-only|--no-main-only] [--selector CSS] [--max-chars N] [--out FILE]',
+        'page text PROFILE_ID [--format text|markdown] [--selector CSS] [--max-chars N] [--out FILE]',
+        'page navigate PROFILE_ID URL [--target TAB_ID] [--timeout-ms N]',
+        'page click PROFILE_ID REF_OR_SELECTOR [--humanized] [--target TAB_ID]',
+        'page click-at PROFILE_ID X Y [--button left|right|middle] [--click-count 1|2|3] [--humanized]',
+        'page type PROFILE_ID REF_OR_SELECTOR TEXT [--humanized] [--clear] [--target TAB_ID]',
+        'page batch PROFILE_ID --actions JSON|@FILE [--stop-on-error|--no-stop-on-error] [--humanized] [--out FILE]',
+        'page screenshot PROFILE_ID [--full-page] [--selector CSS] [--format png|jpeg] [--out FILE]',
         'cookies export|import|clear PROFILE_ID [FILE]',
         'proxies [list | check PROXY_ID]',
         'windows arrange [--mode layout|grid|cascade] [--layout-id ID] [--display-id N] [--area X,Y,W,H] [--columns N] [--gap N] [--ids ID1,ID2]',
@@ -980,20 +1899,25 @@ async function main() {
         'account',
         'cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle]',
         'request METHOD /api/v1/PATH [JSON_FILE]',
-        'mcp',
+        'mcp [--toolset core|compact|browser|full] [--caps LIST]',
+        'mcp list [--toolset core|compact|browser|full] [--caps LIST] [--category CAT] [--search QUERY]',
+        'mcp describe TOOL_NAME [--toolset NAME] [--caps LIST]',
+        'mcp call TOOL_NAME [--args JSON|@FILE] [--toolset NAME] [--caps LIST] [--out FILE]',
         '',
-        'The mcp command runs a stdio bridge. It does not launch the desktop app.',
+        'The bare mcp command runs a stdio bridge (honors --toolset, --caps, TABGECKO_MCP_TOOLSET, TABGECKO_MCP_CAPS). It does not launch the desktop app.',
       ].join('\n'),
     );
     return;
   }
   if (command === 'mcp') {
-    if (args.length !== 1) throw new Error('Usage: mcp');
-    await runStdioBridge(process.stdin, process.stdout, process.env);
+    const mcpResult = await handleMcpCommand(args.slice(1));
+    if (mcpResult !== undefined) console.log(JSON.stringify(mcpResult, null, 2));
     return;
   }
   let result;
-  if (command === 'status') {
+  if (command === 'page') {
+    result = await handlePageCommand(args.slice(1));
+  } else if (command === 'status') {
     if (args.length !== 1) throw new Error('Usage: status');
     result = await restRequest('GET', '/status');
   } else if (command === 'profiles') {
