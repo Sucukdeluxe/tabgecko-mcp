@@ -1,6 +1,6 @@
 # TabGecko MCP Server, Bridge & CLI (`com.tabgecko/tabgecko`)
 
-Official Model Context Protocol (MCP) stdio bridge and coding-agent CLI (`tabgecko.mjs`), agent skill (`SKILL.md`), client setup configurations (`configs/`), and MCP Registry metadata (`server.json`) for **[TabGecko](https://tabgecko.com)**.
+Official Model Context Protocol (MCP) stdio bridge and coding-agent CLI (`tabgecko.mjs`), agent skill (`SKILL.md`), client setup configurations (`configs/`), and MCP Registry metadata (`server.json`) for **[TabGecko](https://tabgecko.com/go/github-mcp)**.
 
 TabGecko is a dual-engine (Chromium and Firefox) anti-detect browser for Windows and macOS with a built-in authenticated Streamable HTTP MCP server featuring:
 
@@ -231,7 +231,7 @@ If `TABGECKO_API_URL` / `TABGECKO_MCP_URL` is omitted, `tabgecko.mjs` automatica
 - **Playwright (Python):** [`examples/playwright/connect_cdp.py`](./examples/playwright/connect_cdp.py) - same workflow using Python `playwright.sync_api`.
 - **n8n Workflow:** [`examples/n8n/tabgecko-profile-workflow.json`](./examples/n8n/tabgecko-profile-workflow.json) - directly importable n8n workflow using `TABGECKO_API_TOKEN` to list, start, wait, and stop a TabGecko profile.
 
-Full setup guides: [Playwright Browser Automation](https://tabgecko.com/playwright-browser-automation/) and [n8n Browser Automation](https://tabgecko.com/n8n-browser-automation/).
+Full setup guides: [Playwright Browser Automation](https://tabgecko.com/go/github-mcp?to=playwright) and [n8n Browser Automation](https://tabgecko.com/go/github-mcp?to=n8n).
 
 ## Agent Skill (`SKILL.md`)
 
@@ -253,9 +253,9 @@ TabGecko Remote MCP is listed as a verified first-party connector on the [Glama 
 
 ## Links
 
-- Website: https://tabgecko.com
-- Documentation: https://tabgecko.com/documentation/
-- Guides: [Playwright](https://tabgecko.com/playwright-browser-automation/) · [n8n](https://tabgecko.com/n8n-browser-automation/) · [Free Browser Tools](https://tabgecko.com/tools/)
+- Website: https://tabgecko.com/go/github-mcp
+- Documentation: https://tabgecko.com/go/github-mcp?to=docs
+- Guides: [Playwright](https://tabgecko.com/go/github-mcp?to=playwright) · [n8n](https://tabgecko.com/go/github-mcp?to=n8n) · [Free Browser Tools](https://tabgecko.com/go/github-mcp?to=tools)
 - Glama Connector: https://glama.ai/mcp/connectors/com.tabgecko/tab-gecko-remote-mcp
 - Releases (Windows & macOS): https://github.com/Sucukdeluxe/tabgecko-releases
 - SDKs & OpenAPI (TypeScript, Python, C#): https://github.com/Sucukdeluxe/tabgecko-sdk
