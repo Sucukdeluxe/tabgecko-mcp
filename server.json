@@ -3,7 +3,7 @@
   "name": "com.tabgecko/tabgecko",
   "title": "TabGecko",
   "description": "Control TabGecko profiles, tabs, DevTools, proxies, webhooks, and RPA via modular MCP toolsets.",
-  "version": "0.7.28",
+  "version": "0.7.29",
   "websiteUrl": "https://tabgecko.com",
   "icons": [
     {

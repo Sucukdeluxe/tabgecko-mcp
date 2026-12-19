@@ -4,7 +4,7 @@ Official Model Context Protocol (MCP) stdio bridge and coding-agent CLI (`tabgec
 
 TabGecko is a dual-engine (Chromium and Firefox) anti-detect browser for Windows and macOS with a built-in authenticated Streamable HTTP MCP server featuring:
 
-- **Modular `?toolset=core` (~24 tools, under 10,000 tokens)** - Discovery + `call_mcp_tool` meta-dispatcher, core profile/runtime lifecycle, and dual-engine `page_*` automation (`page_navigate`, `page_snapshot`, `page_markdown`, `page_text`, `page_click`, `page_click_at`, `page_type`, `page_fill_form`, `page_batch`, `page_screenshot`, `page_wait_for`, `page_evaluate`, `page_list`, `page_manual_review`, `page_resume`).
+- **Modular `?toolset=core` (24 tools, under 10,000 tokens)** - Discovery + `call_mcp_tool` meta-dispatcher, core profile/runtime lifecycle, and dual-engine `page_*` automation (`page_navigate`, `page_snapshot`, `page_markdown`, `page_text`, `page_click`, `page_click_at`, `page_type`, `page_fill_form`, `page_batch`, `page_screenshot`, `page_wait_for`, `page_evaluate`, `page_list`, `page_manual_review`, `page_resume`).
 - **Composable `?caps=...` capabilities** - Opt-in capability groups (`devtools_slim`, `devtools`, `heapsnapshot`, `rpa`, `team`, `proxies`, `cookies`, `extensions`, `accounts`, `storage`, `webhooks`, `tasks`, `all`) layered cleanly onto `core`, `compact`, or `browser`.
 - **Full REST, DevTools, Webhooks & RPA catalog** - Accessible directly via `?toolset=full` or on demand from `?toolset=core` through `list_mcp_tools`, `describe_mcp_tool`, and `call_mcp_tool` with full scope, `group_ids`, and Agency Leak Protection enforcement.
 - **MCP Tasks (`2026-07-28`) & Cursor Pagination** - Track async RPA, batch, cookie-robot, and import jobs via `tasks/list|get|result|cancel` and `tabgecko://tasks`.
@@ -21,6 +21,8 @@ Or run from a local clone (`node tabgecko.mjs mcp --toolset core`). Once publish
 
 ## Prerequisites
 
+On Windows x64 and macOS (Apple silicon), Chromium 160.0.8195.45-r1 is the latest stable build and the default for new Chromium profiles. Existing profiles and explicit version choices stay unchanged. Chromium 159.0.8154.113-r2 and Firefox 153.9.0-r22 (ESR) are also available.
+
 1. Install and launch **[TabGecko](https://github.com/Sucukdeluxe/tabgecko-releases/releases/latest)** (Windows or macOS) and sign in.
 2. Open **Settings -> API & MCP** in TabGecko:
    - Enable **Local API** and **MCP**.
@@ -30,14 +32,16 @@ Or run from a local clone (`node tabgecko.mjs mcp --toolset core`). Once publish
 
 ## Modular Toolsets & Composable Capabilities
 
+The full MCP catalog in TabGecko 0.7.29 contains 419 tools. The selected toolset and permissions determine which tools a client can use.
+
 Connect with `?toolset=core` by default so clients like Cursor, VS Code, Claude, and OpenAI never hit tool limits or bloat their context window:
 
 | Endpoint | Included tools |
 | --- | --- |
-| `http://127.0.0.1:47300/mcp?toolset=core` | **Recommended default** - ~24 essential tools (< 10,000 tokens): Discovery + `call_mcp_tool`, core profile/runtime lifecycle, and core dual-engine `page_*` tools |
+| `http://127.0.0.1:47300/mcp?toolset=core` | **Recommended default** - 24 essential tools (< 10,000 tokens): Discovery + `call_mcp_tool`, core profile/runtime lifecycle, and core dual-engine `page_*` tools |
 | `http://127.0.0.1:47300/mcp?toolset=core&caps=devtools_slim,rpa` | Core toolset plus 5 slim Chrome DevTools tools and RPA workflow tools |
-| `http://127.0.0.1:47300/mcp?toolset=compact` | Lean core set (< 10,000 tokens, no unrequested DevTools/heapsnapshot tools) |
-| `http://127.0.0.1:47300/mcp?toolset=browser` | All `page_*`, Chrome DevTools `devtools_*`, discovery, and essential profile controls (<= 128 tools) |
+| `http://127.0.0.1:47300/mcp?toolset=compact` | Compact set of 24 tools (< 10,000 tokens, no unrequested DevTools/heapsnapshot tools) |
+| `http://127.0.0.1:47300/mcp?toolset=browser` | All `page_*`, Chrome DevTools `devtools_*`, discovery, and essential profile controls (117 tools) |
 | `http://127.0.0.1:47300/mcp?toolset=full` | Full permitted catalog (default when `?toolset=` is omitted) |
 
 Available `?caps=` values (comma-separated): `devtools_slim`, `devtools`, `heapsnapshot`, `rpa`, `team`, `proxies`, `cookies`, `extensions`, `accounts`, `storage`, `webhooks`, `tasks`, `all`.
