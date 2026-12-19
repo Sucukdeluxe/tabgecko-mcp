@@ -1,6 +1,6 @@
 {
   "name": "tabgecko-mcp",
-  "version": "0.7.27",
+  "version": "0.7.28",
   "description": "MCP stdio bridge, coding-agent CLI, and Local API client for TabGecko Anti-Detect Browser (modular core toolset, Chromium & Firefox automation, Chrome DevTools, RPA)",
   "type": "module",
   "main": "./tabgecko.mjs",
