@@ -12,8 +12,11 @@ function readEnv(suffix, env = process.env) {
   return legacy !== undefined && legacy !== '' ? legacy : undefined;
 }
 function readEnvDefined(suffix, env = process.env) {
-  if (env['TABGECKO_' + suffix] !== undefined) return env['TABGECKO_' + suffix];
-  return env['ADBR_' + suffix];
+  const primary = env['TABGECKO_' + suffix];
+  if (primary !== undefined && primary !== '') return primary;
+  const legacy = env['ADBR_' + suffix];
+  if (legacy !== undefined && legacy !== '') return legacy;
+  return primary !== undefined ? primary : legacy;
 }
 function resolveToken(env = process.env) {
   return env.TABGECKO_API_TOKEN || env.TABGECKO_MCP_TOKEN || env.ADBR_API_TOKEN || env.ADBR_MCP_TOKEN || '';
@@ -273,10 +276,15 @@ function encodeMcpHeader(value) {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 150000;
 function mcpRequestTimeout(env) {
-  const value = readEnvDefined('MCP_TIMEOUT_MS', env);
+  const mcpValue = readEnvDefined('MCP_TIMEOUT_MS', env);
+  const value = mcpValue !== undefined ? mcpValue : readEnvDefined('API_TIMEOUT_MS', env);
   if (value === undefined) return DEFAULT_REQUEST_TIMEOUT_MS;
+  const label =
+    mcpValue !== undefined
+      ? 'TABGECKO_MCP_TIMEOUT_MS / ADBR_MCP_TIMEOUT_MS'
+      : 'TABGECKO_API_TIMEOUT_MS / ADBR_API_TIMEOUT_MS';
   if (!/^\d+$/.test(value) || Number(value) < 1000 || Number(value) > 600000)
-    throw new Error('TABGECKO_MCP_TIMEOUT_MS / ADBR_MCP_TIMEOUT_MS must be an integer from 1000 to 600000.');
+    throw new Error(`${label} must be an integer from 1000 to 600000.`);
   return Number(value);
 }
 function resolveMcpUrl(env, overrides = {}) {

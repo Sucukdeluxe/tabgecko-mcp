@@ -32,7 +32,7 @@ On Windows x64 and macOS (Apple silicon), Chromium 160.0.8195.45-r1 is the lates
 
 ## Modular Toolsets & Composable Capabilities
 
-The full MCP catalog in TabGecko 0.7.29 contains 419 tools. The selected toolset and permissions determine which tools a client can use.
+The full MCP catalog in TabGecko 0.7.33 contains 419 tools. The selected toolset and permissions determine which tools a client can use.
 
 Connect with `?toolset=core` by default so clients like Cursor, VS Code, Claude, and OpenAI never hit tool limits or bloat their context window:
 
