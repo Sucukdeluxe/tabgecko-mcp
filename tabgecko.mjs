@@ -930,7 +930,7 @@ function parseCookieRobotArgs(options) {
   const profileId = options[0];
   if (!profileId || profileId.startsWith('--'))
     throw new Error(
-      'Usage: cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle]',
+      'Usage: cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle] [--accept-consent]',
     );
   const body = { profile_id: profileId };
   const urls = [];
@@ -940,13 +940,14 @@ function parseCookieRobotArgs(options) {
     else if (arg === '--no-scroll') body.scroll = false;
     else if (arg === '--keep-open') body.close_after = false;
     else if (arg === '--shuffle') body.shuffle = true;
+    else if (arg === '--accept-consent') body.accept_consent = true;
     else if (arg === '--dwell-ms') {
       const next = options[++i];
       if (!next || !/^\d+$/.test(next)) throw new Error('Usage: --dwell-ms MILLISECONDS');
       body.dwell_ms = Number(next);
     } else if (arg.startsWith('--')) {
       throw new Error(
-        'Usage: cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle]',
+        'Usage: cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle] [--accept-consent]',
       );
     } else {
       urls.push(arg);
@@ -1937,7 +1938,7 @@ async function main() {
         'windows show|hide|focus|normal [PROFILE_ID]',
         'disk',
         'account',
-        'cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle]',
+        'cookie-robot PROFILE_ID URL... [--headless] [--dwell-ms N] [--no-scroll] [--keep-open] [--shuffle] [--accept-consent]',
         'request METHOD /api/v1/PATH [JSON_FILE]',
         'mcp [--toolset core|compact|browser|full] [--caps LIST]',
         'mcp list [--toolset core|compact|browser|full] [--caps LIST] [--category CAT] [--search QUERY]',

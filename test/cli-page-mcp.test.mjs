@@ -564,6 +564,14 @@ test('existing REST CLI commands and help remain backward compatible with zero e
     const profiles = JSON.parse((await runCli(['profiles', '--limit', '10'], env)).stdout);
     assert.equal(profiles.total, 1);
 
+    await runCli(['cookie-robot', 'prof-1', 'https://example.com', '--accept-consent'], env).catch(() => undefined);
+    const robot = mock.recorded.find((request) => request.pathname === '/api/v1/automation/cookie-robot/run');
+    assert.deepEqual(JSON.parse(robot.body), {
+      profile_id: 'prof-1',
+      accept_consent: true,
+      urls: ['https://example.com'],
+    });
+
     await assert.rejects(
       runCli(['mcp', 'list', '--toolset', 'bad!toolset'], env),
       (err) => err.code === 1 && /Invalid --toolset/.test(err.stderr),
