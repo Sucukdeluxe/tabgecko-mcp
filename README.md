@@ -21,7 +21,7 @@ Or run from a local clone (`node tabgecko.mjs mcp --toolset core`). Once publish
 
 ## Prerequisites
 
-On Windows x64 and macOS (Apple silicon), Chromium 160.0.8195.45-r1 is the latest stable build and the default for new Chromium profiles. Existing profiles and explicit version choices stay unchanged. Chromium 159.0.8154.113-r2 and Firefox 153.9.0-r22 (ESR) are also available.
+On Windows x64 and macOS (Apple Silicon), **TabGecko v0.7.36** ships **Chromium 160.0.8195.45-r1 (Stable)** as the default for new Chromium profiles alongside **Chromium 161.0.8219.4-r1 (Beta)**, selectable older builds (`159`, `158`, `156`, `146`), and **Firefox 153.9.0-r22 (ESR)**. Existing profiles and explicit version choices stay unchanged. Works with the permanent Free plan (10 profiles, 500 daily launches, 3 team seats, 60 API/MCP req/min, no credit card required).
 
 1. Install and launch **[TabGecko](https://github.com/Sucukdeluxe/tabgecko-releases/releases/latest)** (Windows or macOS) and sign in.
 2. Open **Settings -> API & MCP** in TabGecko:
